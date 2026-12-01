@@ -2,7 +2,7 @@ import { GoogleGenAI } from '@google/genai'
 import type { PoppleEvent } from '@/lib/events'
 import type { Recommendation } from '@/lib/types'
 import { supabase } from '@/lib/supabaseClient'
-import { getCuratedPopups } from '@/app/api/popups/route'
+import { getCuratedPopups } from '@/lib/popups'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
