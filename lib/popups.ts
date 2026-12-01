@@ -355,7 +355,7 @@ export async function fetchNaverSearchImage(
   clientSecret: string,
 ): Promise<string | null> {
   try {
-    const url = `https://naveropenapi.apigw.ntruss.com/v1/search/image.json?query=${encodeURIComponent(query)}&display=3&sort=sim`
+    const url = `https://naverapihub.apigw.ntruss.com/v1/search/image.json?query=${encodeURIComponent(query)}&display=3&sort=sim`
     const res = await fetch(url, {
       headers: {
         'X-NCP-APIGW-API-KEY-ID': clientId,
