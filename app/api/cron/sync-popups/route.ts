@@ -127,8 +127,8 @@ async function collectNaverPopupArticles(
 ): Promise<{ articles: CollectedArticle[]; errors: string[] }> {
   const errors: string[] = []
   const endpoints: Array<{ type: 'blog' | 'news'; baseUrl: string }> = [
-    { type: 'blog', baseUrl: 'https://naveropenapi.apigw.ntruss.com/search/v1/blog.json' },
-    { type: 'news', baseUrl: 'https://naveropenapi.apigw.ntruss.com/search/v1/news.json' },
+    { type: 'blog', baseUrl: 'https://naveropenapi.apigw.ntruss.com/v1/search/blog.json' },
+    { type: 'news', baseUrl: 'https://naveropenapi.apigw.ntruss.com/v1/search/news.json' },
   ]
 
   const tasks = NAVER_POPUP_QUERIES.flatMap(({ query, regionHint }) =>
