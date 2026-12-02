@@ -127,13 +127,13 @@ async function collectNaverPopupArticles(
 ): Promise<{ articles: CollectedArticle[]; errors: string[] }> {
   const errors: string[] = []
   const endpoints: Array<{ type: 'blog' | 'news'; baseUrl: string }> = [
-    { type: 'blog', baseUrl: 'https://naverapihub.apigw.ntruss.com/v1/search/blog.json' },
-    { type: 'news', baseUrl: 'https://naverapihub.apigw.ntruss.com/v1/search/news.json' },
+    { type: 'blog', baseUrl: 'https://naverapihub.apigw.ntruss.com/search/v1/blog' },
+    { type: 'news', baseUrl: 'https://naverapihub.apigw.ntruss.com/search/v1/news' },
   ]
 
   const tasks = NAVER_POPUP_QUERIES.flatMap(({ query, regionHint }) =>
     endpoints.map(async ({ type, baseUrl }) => {
-      const url = `${baseUrl}?query=${encodeURIComponent(query)}&display=10&sort=date`
+      const url = `${baseUrl}?query=${encodeURIComponent(query)}&display=10&sort=date&format=json`
       const res = await fetch(url, {
         headers: {
           'X-NCP-APIGW-API-KEY-ID': clientId,
