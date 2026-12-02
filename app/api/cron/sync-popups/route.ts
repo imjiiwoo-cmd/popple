@@ -2,8 +2,13 @@ import { randomUUID } from 'node:crypto'
 import { GoogleGenAI } from '@google/genai'
 import { getSupabaseServerClient } from '@/lib/supabaseServer'
 import {
+  type SupabasePopupRow,
+  arePopupsDuplicate,
+  deduplicatePopups,
   getTodayIsoDateKST,
   inferPopupRegion,
+  isLikelyLogoOrBannerImage,
+  normalizePopupTitleKey,
   normalizeToIsoDate,
   resolvePopupPosterImage,
 } from '@/lib/popups'
@@ -11,6 +16,12 @@ import {
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
 export const maxDuration = 60
+
+// Vercel 함수 타임아웃(60초) 방지를 위한 안전 총 실행 예산 (45초)
+const PIPELINE_BUDGET_MS = 45_000
+const NAVER_SEARCH_TIMEOUT_MS = 3_500
+const GEMINI_MODEL_TIMEOUT_MS = 18_000
+const IMAGE_ENRICH_MAX_MS = 5_500
 
 interface NaverSearchConfig {
   query: string
@@ -44,7 +55,6 @@ interface ExtractedPopup {
   description: string
   image_url: string
   reservation_url: string
-  image_query?: string
 }
 
 /**
@@ -66,16 +76,6 @@ function stripHtml(text?: string): string {
 }
 
 /**
- * 제목 중복 판별용 정규화 문자열 생성 (대소문자/공백/특수문자 차이 무시)
- */
-function normalizeTitleForDedup(title: string): string {
-  return title
-    .toLowerCase()
-    .replace(/[\s\-_·.,'"`()[\]{}!?~:/\\]+/g, '')
-    .trim()
-}
-
-/**
  * CRON_SECRET 검증 + 수동 테스트(?force=true) 허용 로직
  */
 function verifyCronAuthorization(request: Request): {
@@ -87,13 +87,11 @@ function verifyCronAuthorization(request: Request): {
   const forceParam = (searchParams.get('force') || '').toLowerCase()
   const isForced = forceParam === 'true' || forceParam === '1'
 
-  // 브라우저나 Postman에서 ?force=true로 수동 테스트 호출 시 즉시 허용
   if (isForced) {
     return { authorized: true, forced: true }
   }
 
   const cronSecret = process.env.CRON_SECRET?.trim()
-  // CRON_SECRET이 아직 설정되지 않은 개발 환경에서는 허용
   if (!cronSecret) {
     return { authorized: true, forced: false }
   }
@@ -119,7 +117,116 @@ function verifyCronAuthorization(request: Request): {
 }
 
 /**
- * 2단계: 네이버 블로그/뉴스 검색 API에서 최신 팝업스토어 게시글 수집
+ * 1-2단계: 기존 Supabase public.popups 테이블 내 이미 저장된 중복 팝업 자동 병합·정리
+ * - 가장 정보가 완전한 대표 행 1개만 남기고, 부족한 필드는 제거될 행에서 보완 후 중복 행 삭제
+ */
+async function cleanupExistingDuplicates(
+  supabase: ReturnType<typeof getSupabaseServerClient>,
+  warnings: string[],
+): Promise<{
+  survivingRows: SupabasePopupRow[]
+  deletedDuplicateCount: number
+  mergedTitles: string[]
+}> {
+  const { data, error } = await supabase
+    .from('popups')
+    .select(
+      'id, title, region, location, start_date, end_date, fee, description, image_url, reservation_url, created_at',
+    )
+
+  if (error || !Array.isArray(data)) {
+    if (error) {
+      warnings.push(`Existing popups read warning: ${error.message}`)
+    }
+    return { survivingRows: [], deletedDuplicateCount: 0, mergedTitles: [] }
+  }
+
+  const rows = data as SupabasePopupRow[]
+  const { unique, duplicateClusters } = deduplicatePopups(rows)
+
+  if (duplicateClusters.length === 0) {
+    return { survivingRows: unique, deletedDuplicateCount: 0, mergedTitles: [] }
+  }
+
+  const idsToDelete: string[] = []
+  const mergedTitles: string[] = []
+  const updateTasks: Promise<unknown>[] = []
+
+  for (const { kept, removed } of duplicateClusters) {
+    mergedTitles.push(`${kept.title} (중복 ${removed.length}건 정리)`)
+
+    // 대표 행에 비어있는 정보(포스터, 예약링크, 긴 설명)가 제거 대상에 있으면 병합 보완
+    const patch: Partial<SupabasePopupRow> = {}
+
+    const keptImgValid = kept.image_url && !isLikelyLogoOrBannerImage(kept.image_url)
+    if (!keptImgValid) {
+      const betterImg = removed.find(
+        (r) => r.image_url && !isLikelyLogoOrBannerImage(r.image_url),
+      )?.image_url
+      if (betterImg) {
+        patch.image_url = betterImg
+        kept.image_url = betterImg
+      } else if (kept.image_url && isLikelyLogoOrBannerImage(kept.image_url)) {
+        patch.image_url = ''
+        kept.image_url = ''
+      }
+    }
+
+    if (!kept.reservation_url) {
+      const betterUrl = removed.find((r) => r.reservation_url?.startsWith('http'))?.reservation_url
+      if (betterUrl) {
+        patch.reservation_url = betterUrl
+        kept.reservation_url = betterUrl
+      }
+    }
+
+    const bestDesc = [kept, ...removed]
+      .map((r) => (r.description || '').trim())
+      .sort((a, b) => b.length - a.length)[0]
+    if (bestDesc && bestDesc.length > (kept.description || '').trim().length) {
+      patch.description = bestDesc
+      kept.description = bestDesc
+    }
+
+    if (Object.keys(patch).length > 0) {
+      updateTasks.push(
+        Promise.resolve(supabase.from('popups').update(patch).eq('id', kept.id)),
+      )
+    }
+
+    for (const r of removed) {
+      if (r.id) idsToDelete.push(r.id)
+    }
+  }
+
+  if (updateTasks.length > 0) {
+    await Promise.allSettled(updateTasks)
+  }
+
+  let deletedDuplicateCount = 0
+  if (idsToDelete.length > 0) {
+    const { data: deletedDupes, error: delErr } = await supabase
+      .from('popups')
+      .delete()
+      .in('id', idsToDelete)
+      .select('id')
+
+    if (delErr) {
+      warnings.push(`Duplicate cleanup delete warning: ${delErr.message}`)
+    } else if (Array.isArray(deletedDupes)) {
+      deletedDuplicateCount = deletedDupes.length
+    }
+  }
+
+  return {
+    survivingRows: unique,
+    deletedDuplicateCount,
+    mergedTitles,
+  }
+}
+
+/**
+ * 2단계: 네이버 블로그/뉴스 검색 API에서 최신 팝업스토어 게시글 병렬 수집 (3.5초 타임아웃)
  */
 async function collectNaverPopupArticles(
   clientId: string,
@@ -133,13 +240,13 @@ async function collectNaverPopupArticles(
 
   const tasks = NAVER_POPUP_QUERIES.flatMap(({ query, regionHint }) =>
     endpoints.map(async ({ type, baseUrl }) => {
-      const url = `${baseUrl}?query=${encodeURIComponent(query)}&display=10&sort=date&format=json`
+      const url = `${baseUrl}?query=${encodeURIComponent(query)}&display=8&sort=date&format=json`
       const res = await fetch(url, {
         headers: {
           'X-NCP-APIGW-API-KEY-ID': clientId,
           'X-NCP-APIGW-API-KEY': clientSecret,
         },
-        signal: AbortSignal.timeout(7000),
+        signal: AbortSignal.timeout(NAVER_SEARCH_TIMEOUT_MS),
       })
 
       if (!res.ok) {
@@ -155,7 +262,7 @@ async function collectNaverPopupArticles(
         regionHint,
         query,
         title: stripHtml(item.title),
-        description: stripHtml(item.description),
+        description: stripHtml(item.description).slice(0, 150),
         link: (item.originallink || item.link || '').trim(),
         date: (item.postdate || item.pubDate || '').trim(),
       })) as CollectedArticle[]
@@ -173,12 +280,12 @@ async function collectNaverPopupArticles(
     }
   }
 
-  // 링크/제목 기준 중복 게시글 제거
+  // 링크/핵심 제목 기준 중복 게시글 제거 후 지역 균형 선별
   const seenKeys = new Set<string>()
   const deduped: CollectedArticle[] = []
   for (const article of rawArticles) {
     if (!article.title) continue
-    const key = article.link || normalizeTitleForDedup(article.title)
+    const key = article.link || normalizePopupTitleKey(article.title)
     if (seenKeys.has(key)) continue
     seenKeys.add(key)
     deduped.push(article)
@@ -188,12 +295,14 @@ async function collectNaverPopupArticles(
 }
 
 /**
- * 3단계: Gemini AI로 수집된 게시글 분석 및 10~15개 진행 중 팝업스토어 JSON 구조화
+ * 3단계: Gemini AI로 수집된 실제 게시글 분석 및 10~15개 진행 중 팝업스토어 JSON 구조화
+ * - thinkingBudget: 0 적용 및 모델별 타임아웃(최대 18초)으로 Vercel 타임아웃 방지
  */
 async function extractPopupsWithGemini(
   apiKey: string,
   articles: CollectedArticle[],
   todayIso: string,
+  remainingBudgetMs: number,
 ): Promise<{ popups: ExtractedPopup[]; usedModel: string }> {
   const ai = new GoogleGenAI({ apiKey })
   const primaryModel = process.env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash'
@@ -201,59 +310,79 @@ async function extractPopupsWithGemini(
     new Set([primaryModel, 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-flash-latest']),
   )
 
-  // 각 지역이 고르게 반영되도록 최대 64개 게시글 요약 전달
-  const articleDigest = articles
-    .slice(0, 64)
+  // 지역당 최대 10건씩 균형 있게 최대 40건만 압축 전달해 응답 속도 단축
+  const byRegion = new Map<string, CollectedArticle[]>()
+  for (const a of articles) {
+    const list = byRegion.get(a.regionHint) || []
+    if (list.length < 10) {
+      list.push(a)
+      byRegion.set(a.regionHint, list)
+    }
+  }
+  const balancedArticles = Array.from(byRegion.values()).flat().slice(0, 40)
+
+  const articleDigest = balancedArticles
     .map(
       (a, idx) =>
-        `[${idx + 1}] (${a.source}/${a.regionHint}/${a.date || '최신'}) 제목: ${a.title} | 요약: ${a.description} | 링크: ${a.link}`,
+        `[${idx + 1}] (${a.regionHint}/${a.date || '최신'}) ${a.title} | ${a.description} | ${a.link}`,
     )
     .join('\n')
 
-  const prompt = `당신은 대한민국 서울 팝업스토어 전문 데이터 큐레이터입니다.
-오늘 날짜(한국 표준시 KST)는 ${todayIso}입니다.
+  const prompt = `당신은 서울 팝업스토어 데이터 큐레이터입니다. 오늘(KST)은 ${todayIso}입니다.
+아래 [네이버 실제 검색 결과]만 근거로 오늘(${todayIso}) 기준 운영 중이거나 오픈 예정인 고유한 팝업스토어 10~15개를 추출해 순수 JSON 배열로 반환하세요.
 
-아래 [네이버 최신 블로그/뉴스 수집 결과]를 정밀 분석하여, 오늘(${todayIso}) 기준으로 실제로 운영 중이거나 곧 오픈하는 신규 팝업스토어 10~15개를 선별하고 구조화된 JSON 배열로 추출해주세요.
+[필수 규칙]
+1. 반드시 end_date >= "${todayIso}"인 실제 기간 한정 팝업스토어만 추출하세요. (종료 팝업·상설 매장 제외)
+2. 같은 브랜드/행사가 여러 글에 등장해도 반드시 **단 1개**로 통합하세요. 어순만 바꾼 중복 항목(예: "A 팝업스토어 더현대" vs "A 더현대 팝업스토어") 절대 금지.
+3. title은 간결한 공식 행사명만 작성하세요 (예: "치이카와 클리닉 팝업스토어").
+4. start_date, end_date는 "YYYY-MM-DD" 형식. 월/일만 있으면 ${todayIso} 기준 연도 보완.
+5. fee는 입장료 및 입장 방식(예: "무료 입장 (사전예약/현장대기)").
+6. description은 핵심 볼거리·굿즈·체험을 1~2문장으로 요약.
+7. 마크다운 코드블록 없이 순수 JSON 배열만 출력.
 
-[필수 추출 규칙]
-1. 반드시 end_date >= "${todayIso}"인 진행 중 또는 오픈 예정 팝업스토어만 포함하세요. 이미 종료된 과거 팝업은 절대 포함하지 마세요.
-2. 상설 매장, 일반 카페/식당, 단순 쇼핑몰 홍보는 제외하고 실제 기간 한정 팝업스토어만 추출하세요.
-3. 성수, 더현대, 홍대, 잠실 지역이 최대한 고르게 포함되도록 구성하고, 동일 팝업 중복 항목은 하나로 합치세요.
-4. 날짜는 반드시 "YYYY-MM-DD" 형식으로 정확히 기입하세요. 게시글에 월/일만 있으면 오늘(${todayIso}) 기준 합리적인 연도를 보완하고, 종료일이 불명확한 진행 중 팝업은 시작일 기준 14~30일 뒤로 합리적으로 추정하되 end_date >= "${todayIso}"를 지키세요.
-5. fee는 입장료와 입장 방식을 함께 명확히 적어주세요. (예: "무료 입장 (사전예약/현장대기)", "무료 입장 (현장 웨이팅)", "입장료 5,000원 (사전예약)")
-6. reservation_url은 관련 예약/공식 링크 또는 참고 게시글 URL을 넣고, 없으면 빈 문자열("")로 두세요.
-7. 마크다운 코드블록 없이 순수 JSON 배열만 반환하세요.
-
-[출력 JSON 스키마]
+[JSON 스키마]
 [
   {
-    "title": "브랜드명 + 팝업스토어 공식 명칭",
-    "region": "성수 | 더현대 | 홍대 | 잠실 | 강남 | 서울 중 하나",
-    "location": "상세 주소 및 건물/층수 (예: 서울 성동구 연무장길 84 / 서울 영등포구 여의대로 108 더현대 서울 B2)",
+    "title": "공식 팝업스토어 명칭",
+    "region": "성수 | 더현대 | 홍대 | 잠실 | 강남 | 서울",
+    "location": "상세 주소 및 건물/층수",
     "start_date": "YYYY-MM-DD",
     "end_date": "YYYY-MM-DD",
-    "fee": "입장료 및 입장 방식 안내",
-    "description": "주요 볼거리, 체험, 한정 굿즈, 혜택 등을 담은 1~2문장 요약 설명",
-    "reservation_url": "예약 또는 원문 URL",
-    "image_query": "포스터 이미지 검색용 핵심 키워드 (예: 브랜드명 성수 팝업스토어 포스터)"
+    "fee": "입장료 및 입장 방식",
+    "description": "1~2문장 요약 설명",
+    "reservation_url": "참고 URL 또는 빈 문자열"
   }
 ]
 
-[네이버 최신 블로그/뉴스 수집 결과]
+[네이버 실제 검색 결과]
 ${articleDigest}`
 
   let lastError: unknown = null
+  const perModelTimeout = Math.max(8_000, Math.min(GEMINI_MODEL_TIMEOUT_MS, remainingBudgetMs - 10_000))
 
   for (const model of modelCandidates) {
     try {
-      const response = await ai.models.generateContent({
-        model,
-        contents: prompt,
-        config: {
-          responseMimeType: 'application/json',
-          temperature: 0.2,
-        },
-      })
+      const config: Record<string, unknown> = {
+        responseMimeType: 'application/json',
+        temperature: 0.15,
+      }
+      // gemini-2.5 계열의 기본 thinking 지연을 꺼서 JSON 파싱 응답 속도를 3~5초로 단축
+      if (model.includes('2.5')) {
+        config.thinkingConfig = { thinkingBudget: 0 }
+      }
+
+      const timeoutPromise = new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error(`Gemini timeout (${perModelTimeout}ms) on ${model}`)), perModelTimeout),
+      )
+
+      const response = await Promise.race([
+        ai.models.generateContent({
+          model,
+          contents: prompt,
+          config,
+        }),
+        timeoutPromise,
+      ])
 
       const rawText = response.text?.trim()
       if (!rawText) {
@@ -303,7 +432,6 @@ ${articleDigest}`
           endDate = tmp
         }
 
-        // 오늘 날짜 기준 이미 종료된 팝업 차단
         if (endDate < todayIso) continue
 
         const location = String(item.location || '').trim()
@@ -328,7 +456,6 @@ ${articleDigest}`
             `${title} 팝업스토어에서 다양한 체험과 굿즈를 만나보세요.`,
           image_url: '',
           reservation_url: reservationUrl,
-          image_query: String(item.image_query || '').trim() || `${title} 포스터`,
         })
       }
 
@@ -349,29 +476,33 @@ ${articleDigest}`
 }
 
 /**
- * 4단계: 신규 팝업 포스터 이미지 병렬 보강 (전체 최대 8초 타임아웃)
+ * 4단계: 신규 팝업 포스터 이미지 병렬 보강
+ * - 개별 요청 1.5초 타임아웃 + Promise.allSettled 병렬 실행 + 전체 최대 5.5초 상한
+ * - "{행사명} 팝업 포스터" 검색 쿼리 및 로고/배너 필터링 적용
  */
 async function enrichPopupImages(
   popups: ExtractedPopup[],
   naverClientId: string,
   naverClientSecret: string,
+  maxWaitMs: number,
 ): Promise<void> {
+  if (popups.length === 0 || maxWaitMs < 1_000) return
+
   const tasks = popups.map(async (popup) => {
     const resolved = await resolvePopupPosterImage(
       popup.title,
       [popup.reservation_url],
       naverClientId,
       naverClientSecret,
-      popup.image_query,
     )
-    if (resolved) {
+    if (resolved && !isLikelyLogoOrBannerImage(resolved)) {
       popup.image_url = resolved
     }
   })
 
   await Promise.race([
     Promise.allSettled(tasks),
-    new Promise((resolve) => setTimeout(resolve, 8000)),
+    new Promise((resolve) => setTimeout(resolve, maxWaitMs)),
   ])
 }
 
@@ -379,9 +510,11 @@ async function enrichPopupImages(
  * 핵심 파이프라인 실행기 (GET/POST 공용)
  */
 async function runPopupSyncPipeline(request: Request): Promise<Response> {
-  const startedAt = new Date().toISOString()
-  const auth = verifyCronAuthorization(request)
+  const startMs = Date.now()
+  const startedAt = new Date(startMs).toISOString()
+  const remainingBudgetMs = () => Math.max(0, PIPELINE_BUDGET_MS - (Date.now() - startMs))
 
+  const auth = verifyCronAuthorization(request)
   if (!auth.authorized) {
     return Response.json(
       {
@@ -399,14 +532,14 @@ async function runPopupSyncPipeline(request: Request): Promise<Response> {
   let deletedExpiredCount = 0
 
   // =========================================================================
-  // 1) 만료 데이터 자동 삭제: end_date < 오늘 날짜
+  // 1-1) 만료 데이터 자동 삭제: end_date < 오늘 날짜
   // =========================================================================
   try {
     const { data: deletedRows, error: deleteError } = await supabase
       .from('popups')
       .delete()
       .lt('end_date', todayIso)
-      .select('id, title, end_date')
+      .select('id')
 
     if (deleteError) {
       warnings.push(`Expired delete warning: ${deleteError.message}`)
@@ -417,8 +550,16 @@ async function runPopupSyncPipeline(request: Request): Promise<Response> {
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     warnings.push(`Expired delete exception: ${msg}`)
-    console.warn('[sync-popups] Expired popup delete exception:', msg)
   }
+
+  // =========================================================================
+  // 1-2) 기존 DB 내 이미 저장된 중복 팝업 자동 병합·삭제
+  // =========================================================================
+  const {
+    survivingRows: existingPopups,
+    deletedDuplicateCount,
+    mergedTitles,
+  } = await cleanupExistingDuplicates(supabase, warnings)
 
   // 필수 API 키 확인
   const naverClientId = process.env.NAVER_CLIENT_ID?.trim()
@@ -431,7 +572,8 @@ async function runPopupSyncPipeline(request: Request): Promise<Response> {
         success: false,
         error: 'NAVER_CLIENT_ID 또는 NAVER_CLIENT_SECRET 환경변수가 설정되지 않았습니다.',
         todayKST: todayIso,
-        stats: { deletedExpiredCount },
+        elapsedMs: Date.now() - startMs,
+        stats: { deletedExpiredCount, deletedDuplicateCount },
         warnings,
       },
       { status: 500 },
@@ -444,7 +586,8 @@ async function runPopupSyncPipeline(request: Request): Promise<Response> {
         success: false,
         error: 'GEMINI_API_KEY 환경변수가 설정되지 않았습니다.',
         todayKST: todayIso,
-        stats: { deletedExpiredCount },
+        elapsedMs: Date.now() - startMs,
+        stats: { deletedExpiredCount, deletedDuplicateCount },
         warnings,
       },
       { status: 500 },
@@ -452,7 +595,7 @@ async function runPopupSyncPipeline(request: Request): Promise<Response> {
   }
 
   // =========================================================================
-  // 2) 최신 팝업 수집: 네이버 블로그/뉴스 API
+  // 2) 최신 팝업 수집: 네이버 블로그/뉴스 API (병렬 3.5초 타임아웃)
   // =========================================================================
   const { articles, errors: naverErrors } = await collectNaverPopupArticles(
     naverClientId,
@@ -468,7 +611,8 @@ async function runPopupSyncPipeline(request: Request): Promise<Response> {
         success: false,
         error: '네이버 검색 API에서 팝업스토어 게시글을 수집하지 못했습니다.',
         todayKST: todayIso,
-        stats: { deletedExpiredCount, naverArticlesCollected: 0 },
+        elapsedMs: Date.now() - startMs,
+        stats: { deletedExpiredCount, deletedDuplicateCount, naverArticlesCollected: 0 },
         warnings,
       },
       { status: 502 },
@@ -476,13 +620,18 @@ async function runPopupSyncPipeline(request: Request): Promise<Response> {
   }
 
   // =========================================================================
-  // 3) Gemini AI 데이터 구조화 (진행 중 신규 팝업 10~15개 JSON 추출)
+  // 3) Gemini AI 데이터 구조화 (실제 진행 중 팝업 10~15개 JSON 추출)
   // =========================================================================
   let extractedPopups: ExtractedPopup[] = []
   let usedGeminiModel = ''
 
   try {
-    const geminiResult = await extractPopupsWithGemini(geminiApiKey, articles, todayIso)
+    const geminiResult = await extractPopupsWithGemini(
+      geminiApiKey,
+      articles,
+      todayIso,
+      remainingBudgetMs(),
+    )
     extractedPopups = geminiResult.popups
     usedGeminiModel = geminiResult.usedModel
   } catch (err) {
@@ -492,8 +641,10 @@ async function runPopupSyncPipeline(request: Request): Promise<Response> {
         success: false,
         error: `Gemini 팝업 데이터 구조화 실패: ${msg}`,
         todayKST: todayIso,
+        elapsedMs: Date.now() - startMs,
         stats: {
           deletedExpiredCount,
+          deletedDuplicateCount,
           naverArticlesCollected: articles.length,
         },
         warnings,
@@ -503,44 +654,29 @@ async function runPopupSyncPipeline(request: Request): Promise<Response> {
   }
 
   // =========================================================================
-  // 4) 기존 테이블 중복 제목 필터링 + 포스터 보강 + Supabase 저장 (Upsert)
+  // 4) 강력한 중복 제거 (신규 배치 내부 + 기존 DB 비교) -> 포스터 병렬 보강 -> 저장
   // =========================================================================
-  const existingNormalizedTitles = new Set<string>()
-  try {
-    const { data: existingRows, error: existingErr } = await supabase
-      .from('popups')
-      .select('id, title')
-
-    if (existingErr) {
-      warnings.push(`Existing popups read warning: ${existingErr.message}`)
-    } else if (Array.isArray(existingRows)) {
-      for (const row of existingRows) {
-        if (row?.title) {
-          existingNormalizedTitles.add(normalizeTitleForDedup(String(row.title)))
-        }
-      }
-    }
-  } catch (err) {
-    warnings.push(`Existing popups read exception: ${err instanceof Error ? err.message : String(err)}`)
-  }
+  const { unique: dedupedBatch, duplicateClusters: batchDuplicates } =
+    deduplicatePopups(extractedPopups)
 
   const newPopups: ExtractedPopup[] = []
-  const skippedTitles: string[] = []
-  const batchSeenTitles = new Set<string>()
+  const skippedTitles: string[] = batchDuplicates.flatMap((c) => c.removed.map((r) => r.title))
 
-  for (const popup of extractedPopups) {
-    const norm = normalizeTitleForDedup(popup.title)
-    if (!norm || existingNormalizedTitles.has(norm) || batchSeenTitles.has(norm)) {
-      skippedTitles.push(popup.title)
+  for (const candidate of dedupedBatch) {
+    const isDuplicateOfExisting = existingPopups.some((existing) =>
+      arePopupsDuplicate(existing, candidate),
+    )
+    if (isDuplicateOfExisting) {
+      skippedTitles.push(candidate.title)
       continue
     }
-    batchSeenTitles.add(norm)
-    newPopups.push(popup)
+    newPopups.push(candidate)
   }
 
-  // 신규 팝업만 대상으로 og:image + 네이버 이미지 검색 API로 포스터 URL 보강
+  // 신규 팝업 포스터 이미지 병렬 보강 (남은 시간 예산 내에서 최대 5.5초)
   if (newPopups.length > 0) {
-    await enrichPopupImages(newPopups, naverClientId, naverClientSecret)
+    const imageBudget = Math.min(IMAGE_ENRICH_MAX_MS, Math.max(0, remainingBudgetMs() - 4_000))
+    await enrichPopupImages(newPopups, naverClientId, naverClientSecret, imageBudget)
   }
 
   let insertedRows: Array<{ id?: string; title?: string }> = []
@@ -558,13 +694,11 @@ async function runPopupSyncPipeline(request: Request): Promise<Response> {
       reservation_url: p.reservation_url,
     }))
 
-    // 1차 시도: DB의 id default(gen_random_uuid / identity)를 활용해 일괄 저장
     let insertResult = await supabase
       .from('popups')
       .insert(rowsPayload)
       .select('id, title')
 
-    // 테이블 id 컬럼에 default 값이 없는 스키마(NOT NULL)라면 UUID를 직접 생성해 재시도
     if (
       insertResult.error &&
       insertResult.error.message.toLowerCase().includes('null value in column "id"')
@@ -580,7 +714,6 @@ async function runPopupSyncPipeline(request: Request): Promise<Response> {
     }
 
     if (insertResult.error) {
-      // 일부 중복 제약(23505) 등으로 일괄 실패한 경우, 건별 저장(중복 스킵)으로 안전 처리
       if (
         insertResult.error.code === '23505' ||
         insertResult.error.message.toLowerCase().includes('duplicate')
@@ -614,10 +747,11 @@ async function runPopupSyncPipeline(request: Request): Promise<Response> {
           {
             success: false,
             error: `Supabase public.popups 저장 실패: ${insertResult.error.message}`,
-            hint: 'Supabase SQL Editor에서 supabase/popups_schema.sql을 실행하고 SUPABASE_SERVICE_ROLE_KEY(또는 RLS 쓰기 정책)를 확인해주세요.',
             todayKST: todayIso,
+            elapsedMs: Date.now() - startMs,
             stats: {
               deletedExpiredCount,
+              deletedDuplicateCount,
               naverArticlesCollected: articles.length,
               geminiExtractedCount: extractedPopups.length,
               skippedDuplicatesCount: skippedTitles.length,
@@ -637,16 +771,19 @@ async function runPopupSyncPipeline(request: Request): Promise<Response> {
     success: true,
     executedAt: startedAt,
     completedAt: new Date().toISOString(),
+    elapsedMs: Date.now() - startMs,
     todayKST: todayIso,
     forced: auth.forced,
     usedGeminiModel,
     stats: {
       deletedExpiredCount,
+      deletedDuplicateCount,
       naverArticlesCollected: articles.length,
       geminiExtractedCount: extractedPopups.length,
       skippedDuplicatesCount: skippedTitles.length,
       insertedCount: insertedRows.length,
     },
+    mergedExistingDuplicates: mergedTitles,
     insertedTitles: insertedRows.map((r) => r.title).filter(Boolean),
     skippedTitles,
     warnings,
