@@ -18,9 +18,12 @@ import {
   Bell,
   RefreshCw,
   ImageIcon,
+  Plus,
+  Sparkles,
 } from 'lucide-react'
 import { type PoppleEvent, sortPopupsVisualFirst } from '@/lib/events'
 import { EventImage } from './event-image'
+import { PopupEditorModal } from './popup-editor-modal'
 
 interface PopupsScreenProps {
   onBack: () => void
@@ -32,7 +35,7 @@ interface PopupsScreenProps {
   onOpenMy: () => void
 }
 
-const REGION_CHIPS = ['전체', '성수', '더현대', '홍대', '강남', '잠실']
+const REGION_CHIPS = ['전체', '성수', '더현대', '홍대', '강남', '잠실', '기타']
 
 export function PopupsScreen({
   onBack,
@@ -49,13 +52,35 @@ export function PopupsScreen({
   const [bookmarkedMap, setBookmarkedMap] = useState<Record<string, boolean>>({})
   const [imageFailedMap, setImageFailedMap] = useState<Record<string, boolean>>({})
   const [showScrollTop, setShowScrollTop] = useState(false)
+  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false)
+  const [toastMessage, setToastMessage] = useState<string | null>(null)
+
+  const showToast = (msg: string) => {
+    setToastMessage(msg)
+    setTimeout(() => {
+      setToastMessage((prev) => (prev === msg ? null : prev))
+    }, 3000)
+  }
+
+  const refreshPopups = () => {
+    fetch('/api/popups', { cache: 'no-store' })
+      .then((res) => res.json())
+      .then((data) => {
+        if (Array.isArray(data.popups)) {
+          setPopups(data.popups)
+        }
+      })
+      .catch((err) => {
+        console.warn('Failed to refresh popups:', err)
+      })
+  }
 
   // 1. 팝업스토어 데이터 로드 (/api/popups)
   useEffect(() => {
     let isMounted = true
     setIsLoading(true)
 
-    fetch('/api/popups')
+    fetch('/api/popups', { cache: 'no-store' })
       .then((res) => res.json())
       .then((data) => {
         if (isMounted) {
@@ -198,17 +223,26 @@ export function PopupsScreen({
         <div className="mx-auto w-full max-w-md">
           {/* 타이틀 헤더 */}
           <div className="mb-4">
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1 text-[11px] font-black tracking-wider text-[#1884F7] uppercase bg-sky-50 px-2 py-0.5 rounded-full border border-sky-100">
                 <Flame className="size-3 fill-rose-500 text-rose-500" />
                 POPUP STORE · 실시간 트렌드
               </span>
+
+              <button
+                type="button"
+                onClick={() => setIsCreateModalOpen(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-[#1884F7] hover:bg-[#1070D8] text-white text-xs font-bold shadow-xs active:scale-95 transition-all cursor-pointer shrink-0"
+              >
+                <Plus className="size-3.5 stroke-[2.5]" />
+                <span>팝업 등록</span>
+              </button>
             </div>
             <h1 className="text-[23px] font-black text-slate-900 tracking-tight mt-1.5">
               지금 가장 핫한 팝업스토어 🔥
             </h1>
             <p className="text-xs text-slate-500 mt-1 font-medium">
-              성수 · 더현대 · 홍대 · 강남 최신 팝업과 사전예약 정보
+              성수 · 더현대 · 홍대 · 강남 · 잠실 최신 팝업과 사전예약 정보
             </p>
           </div>
 
@@ -274,12 +308,19 @@ export function PopupsScreen({
                   >
                     {/* 좌측: 둥근 모서리의 세로형 포스터 썸네일 이미지 또는 깔끔한 중립 Fallback UI */}
                     <div className="relative w-[112px] min-w-[112px] h-[190px] rounded-2xl overflow-hidden bg-slate-100 shrink-0 border border-slate-100/80">
-                      <span className="absolute top-2.5 left-2.5 z-10 px-2 py-0.5 rounded-lg text-[10px] font-black text-white shadow-xs bg-[#1884F7]">
-                        팝업
+                      <span
+                        className={`absolute top-2.5 left-2.5 z-10 px-2 py-0.5 rounded-lg text-[10px] font-black text-white shadow-xs inline-flex items-center gap-0.5 ${
+                          ev.isCurated
+                            ? 'bg-gradient-to-r from-[#1884F7] to-indigo-500'
+                            : 'bg-[#1884F7]'
+                        }`}
+                      >
+                        {ev.isCurated && <Sparkles className="size-2.5" />}
+                        {ev.isCurated ? 'PICK' : '팝업'}
                       </span>
 
                       <EventImage
-                        src={ev.imageUrl || ev.poster}
+                        src={ev.posterUrl || ev.imageUrl || ev.poster}
                         alt={ev.title}
                         fill
                         sizes="112px"
@@ -457,6 +498,26 @@ export function PopupsScreen({
           </button>
         </div>
       </nav>
+
+      {/* 토스트 피드백 */}
+      {toastMessage && (
+        <div className="fixed top-6 left-1/2 -translate-x-1/2 z-[95] rounded-full bg-slate-900/90 text-white px-4 py-2 text-xs font-semibold shadow-lg backdrop-blur-md animate-in fade-in slide-in-from-top-2">
+          {toastMessage}
+        </div>
+      )}
+
+      {/* 팝업 직접 등록 모달 */}
+      <PopupEditorModal
+        open={isCreateModalOpen}
+        mode="create"
+        onClose={() => setIsCreateModalOpen(false)}
+        onSaved={(savedPopup) => {
+          setPopups((prev) => [savedPopup, ...prev.filter((p) => p.id !== savedPopup.id)])
+          setSelectedRegion('전체')
+          showToast('새 팝업스토어가 등록되어 최상단에 반영되었어요! ✨')
+          refreshPopups()
+        }}
+      />
     </div>
   )
 }

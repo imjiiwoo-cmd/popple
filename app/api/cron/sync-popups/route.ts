@@ -117,8 +117,20 @@ function verifyCronAuthorization(request: Request): {
 }
 
 /**
+ * 수동 등록/수정(is_curated = true) 보호 대상 행 여부 판별
+ */
+function isProtectedCuratedRow(row: SupabasePopupRow): boolean {
+  if (row.is_curated) return true
+  if (typeof row.description === 'string' && row.description.includes('POPPLE_CURATED_META')) {
+    return true
+  }
+  return false
+}
+
+/**
  * 1-2단계: 기존 Supabase public.popups 테이블 내 이미 저장된 중복 팝업 자동 병합·정리
- * - 가장 정보가 완전한 대표 행 1개만 남기고, 부족한 필드는 제거될 행에서 보완 후 중복 행 삭제
+ * - is_curated = true로 직접 등록/수정한 행사는 절대 삭제하거나 덮어쓰지 않고 그대로 보존
+ * - 자동 수집 중복 행만 대표 1개로 병합·정리
  */
 async function cleanupExistingDuplicates(
   supabase: ReturnType<typeof getSupabaseServerClient>,
@@ -128,11 +140,7 @@ async function cleanupExistingDuplicates(
   deletedDuplicateCount: number
   mergedTitles: string[]
 }> {
-  const { data, error } = await supabase
-    .from('popups')
-    .select(
-      'id, title, region, location, start_date, end_date, fee, description, image_url, reservation_url, created_at',
-    )
+  const { data, error } = await supabase.from('popups').select('*')
 
   if (error || !Array.isArray(data)) {
     if (error) {
@@ -141,7 +149,10 @@ async function cleanupExistingDuplicates(
     return { survivingRows: [], deletedDuplicateCount: 0, mergedTitles: [] }
   }
 
-  const rows = data as SupabasePopupRow[]
+  const rows = (data as SupabasePopupRow[]).map((r) => ({
+    ...r,
+    is_curated: isProtectedCuratedRow(r),
+  }))
   const { unique, duplicateClusters } = deduplicatePopups(rows)
 
   if (duplicateClusters.length === 0) {
@@ -151,50 +162,67 @@ async function cleanupExistingDuplicates(
   const idsToDelete: string[] = []
   const mergedTitles: string[] = []
   const updateTasks: Promise<unknown>[] = []
+  const preservedCuratedExtras: SupabasePopupRow[] = []
 
   for (const { kept, removed } of duplicateClusters) {
-    mergedTitles.push(`${kept.title} (중복 ${removed.length}건 정리)`)
-
-    // 대표 행에 비어있는 정보(포스터, 예약링크, 긴 설명)가 제거 대상에 있으면 병합 보완
-    const patch: Partial<SupabasePopupRow> = {}
-
-    const keptImgValid = kept.image_url && !isLikelyLogoOrBannerImage(kept.image_url)
-    if (!keptImgValid) {
-      const betterImg = removed.find(
-        (r) => r.image_url && !isLikelyLogoOrBannerImage(r.image_url),
-      )?.image_url
-      if (betterImg) {
-        patch.image_url = betterImg
-        kept.image_url = betterImg
-      } else if (kept.image_url && isLikelyLogoOrBannerImage(kept.image_url)) {
-        patch.image_url = ''
-        kept.image_url = ''
-      }
-    }
-
-    if (!kept.reservation_url) {
-      const betterUrl = removed.find((r) => r.reservation_url?.startsWith('http'))?.reservation_url
-      if (betterUrl) {
-        patch.reservation_url = betterUrl
-        kept.reservation_url = betterUrl
-      }
-    }
-
-    const bestDesc = [kept, ...removed]
-      .map((r) => (r.description || '').trim())
-      .sort((a, b) => b.length - a.length)[0]
-    if (bestDesc && bestDesc.length > (kept.description || '').trim().length) {
-      patch.description = bestDesc
-      kept.description = bestDesc
-    }
-
-    if (Object.keys(patch).length > 0) {
-      updateTasks.push(
-        Promise.resolve(supabase.from('popups').update(patch).eq('id', kept.id)),
-      )
-    }
-
+    const deletableRemoved: SupabasePopupRow[] = []
     for (const r of removed) {
+      // is_curated = true인 행사는 중복 클러스터에 있더라도 절대 삭제하지 않고 그대로 유지
+      if (isProtectedCuratedRow(r)) {
+        preservedCuratedExtras.push(r)
+      } else {
+        deletableRemoved.push(r)
+      }
+    }
+
+    if (deletableRemoved.length === 0) continue
+
+    mergedTitles.push(`${kept.title} (중복 ${deletableRemoved.length}건 정리)`)
+
+    // 대표 행이 수동 큐레이션(is_curated = true)이면 내용을 절대 덮어쓰지 않음
+    if (!isProtectedCuratedRow(kept)) {
+      const patch: Partial<SupabasePopupRow> = {}
+
+      const keptImgValid = kept.image_url && !isLikelyLogoOrBannerImage(kept.image_url)
+      if (!keptImgValid) {
+        const betterImg = deletableRemoved.find(
+          (r) => r.image_url && !isLikelyLogoOrBannerImage(r.image_url),
+        )?.image_url
+        if (betterImg) {
+          patch.image_url = betterImg
+          kept.image_url = betterImg
+        } else if (kept.image_url && isLikelyLogoOrBannerImage(kept.image_url)) {
+          patch.image_url = ''
+          kept.image_url = ''
+        }
+      }
+
+      if (!kept.reservation_url) {
+        const betterUrl = deletableRemoved.find((r) =>
+          r.reservation_url?.startsWith('http'),
+        )?.reservation_url
+        if (betterUrl) {
+          patch.reservation_url = betterUrl
+          kept.reservation_url = betterUrl
+        }
+      }
+
+      const bestDesc = [kept, ...deletableRemoved]
+        .map((r) => (r.description || '').trim())
+        .sort((a, b) => b.length - a.length)[0]
+      if (bestDesc && bestDesc.length > (kept.description || '').trim().length) {
+        patch.description = bestDesc
+        kept.description = bestDesc
+      }
+
+      if (Object.keys(patch).length > 0) {
+        updateTasks.push(
+          Promise.resolve(supabase.from('popups').update(patch).eq('id', kept.id)),
+        )
+      }
+    }
+
+    for (const r of deletableRemoved) {
       if (r.id) idsToDelete.push(r.id)
     }
   }
@@ -219,7 +247,7 @@ async function cleanupExistingDuplicates(
   }
 
   return {
-    survivingRows: unique,
+    survivingRows: [...unique, ...preservedCuratedExtras],
     deletedDuplicateCount,
     mergedTitles,
   }
@@ -532,14 +560,49 @@ async function runPopupSyncPipeline(request: Request): Promise<Response> {
   let deletedExpiredCount = 0
 
   // =========================================================================
-  // 1-1) 만료 데이터 자동 삭제: end_date < 오늘 날짜
+  // 1-1) 만료 데이터 자동 삭제: end_date < 오늘 날짜 (단, is_curated = true 행사는 보호)
   // =========================================================================
   try {
-    const { data: deletedRows, error: deleteError } = await supabase
+    let deletedRows: Array<{ id?: string }> | null = null
+    let deleteError: { message: string } | null = null
+
+    const firstDelete = await supabase
       .from('popups')
       .delete()
       .lt('end_date', todayIso)
+      .or('is_curated.is.null,is_curated.eq.false')
       .select('id')
+
+    deletedRows = firstDelete.data
+    deleteError = firstDelete.error
+
+    // is_curated 컬럼이 아직 테이블에 없는 경우 안전 폴백 (메타데이터가 없는 자동 수집 행만 삭제)
+    if (deleteError && deleteError.message.toLowerCase().includes('is_curated')) {
+      const { data: expiredCandidates } = await supabase
+        .from('popups')
+        .select('*')
+        .lt('end_date', todayIso)
+
+      const deletableIds = Array.isArray(expiredCandidates)
+        ? (expiredCandidates as SupabasePopupRow[])
+            .filter((row) => !isProtectedCuratedRow(row))
+            .map((row) => row.id)
+            .filter(Boolean)
+        : []
+
+      if (deletableIds.length > 0) {
+        const fallbackDelete = await supabase
+          .from('popups')
+          .delete()
+          .in('id', deletableIds)
+          .select('id')
+        deletedRows = fallbackDelete.data
+        deleteError = fallbackDelete.error
+      } else {
+        deletedRows = []
+        deleteError = null
+      }
+    }
 
     if (deleteError) {
       warnings.push(`Expired delete warning: ${deleteError.message}`)

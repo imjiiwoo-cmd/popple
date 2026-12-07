@@ -463,6 +463,7 @@ export function PoppleApp({
         <div className="mx-auto flex w-full max-w-md flex-col">
           <EventDetail
             event={selectedEvent}
+            onEventUpdated={(updated) => setSelectedEvent(updated)}
             onBack={() => {
               setMode(previousMode)
               if (typeof window !== 'undefined') {

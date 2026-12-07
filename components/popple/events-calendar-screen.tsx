@@ -311,7 +311,10 @@ export function EventsCalendarScreen({
     try {
       const [festRes, popRes] = await Promise.all([
         fetch(`/api/festivals?startDate=${startDate}&endDate=${endDate}`, { signal }),
-        fetch(`/api/popups?startDate=${startDate}&endDate=${endDate}`, { signal }),
+        fetch(`/api/popups?startDate=${startDate}&endDate=${endDate}`, {
+          signal,
+          cache: 'no-store',
+        }),
       ])
       const [festData, popData] = await Promise.all([
         festRes.ok ? festRes.json() : { festivals: [] },
@@ -321,9 +324,9 @@ export function EventsCalendarScreen({
       const fetchedFestivals = (festData.festivals || []) as CalendarFestival[]
       const fetchedPopups = (popData.popups || []) as PoppleEvent[]
 
-      // 프리셋과 최신 API 결과 병합 (12h ISR 캐시 및 백그라운드 재검증 지원)
+      // 축제는 프리셋 안전망과 병합, 팝업은 Supabase 실데이터 우선 (비어있을 때만 프리셋 사용)
       const mergedFestivals = mergeById(PRESET_FESTIVALS, fetchedFestivals)
-      const mergedPopups = mergeById(PRESET_POPUPS, fetchedPopups)
+      const mergedPopups = fetchedPopups.length > 0 ? fetchedPopups : PRESET_POPUPS
 
       const result = {
         festivals: mergedFestivals,

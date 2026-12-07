@@ -79,16 +79,24 @@ export type PoppleEvent = {
   price: string
   imageUrl: string
   tags: string[]
-  // 하위 호환성을 위한 선택적 필드
+  // 하위 호환성 및 수동 큐레이션 확장 필드
   category?: string
+  region?: string
+  fee?: string
   poster?: string
+  posterUrl?: string
+  summary?: string
   description?: string
+  detailContent?: string
+  hours?: string
   websiteUrl?: string
+  reservationUrl?: string
   operatingHours?: string
   startDate?: string
   endDate?: string
   viewCount?: number
   waitingStatus?: WaitingStatus
+  isCurated?: boolean
 }
 
 export const MOCK_EVENTS: PoppleEvent[] = [
@@ -210,23 +218,30 @@ export function sortPopupsVisualFirst<T extends PoppleEvent>(
   failedMap: Record<string, boolean> = {},
 ): T[] {
   return [...items].sort((a, b) => {
+    // 0순위: 직접 등록/수정한 큐레이션 행사(isCurated === true) 최상단 우선 노출
+    const curatedA = a.isCurated ? 1 : 0
+    const curatedB = b.isCurated ? 1 : 0
+    if (curatedA !== curatedB) {
+      return curatedB - curatedA
+    }
+
     const hasImgA = Boolean(
-      a.imageUrl &&
-      a.imageUrl.trim() !== '' &&
+      (a.posterUrl || a.imageUrl) &&
+      (a.posterUrl || a.imageUrl).trim() !== '' &&
       !failedMap[a.id] &&
-      !a.imageUrl.includes('blank.gif') &&
-      !a.imageUrl.includes('jazz-picnic') &&
-      !a.imageUrl.includes('rock-festival') &&
-      a.imageUrl !== '/events/media-art.png'
+      !(a.posterUrl || a.imageUrl).includes('blank.gif') &&
+      !(a.posterUrl || a.imageUrl).includes('jazz-picnic') &&
+      !(a.posterUrl || a.imageUrl).includes('rock-festival') &&
+      (a.posterUrl || a.imageUrl) !== '/events/media-art.png'
     )
     const hasImgB = Boolean(
-      b.imageUrl &&
-      b.imageUrl.trim() !== '' &&
+      (b.posterUrl || b.imageUrl) &&
+      (b.posterUrl || b.imageUrl).trim() !== '' &&
       !failedMap[b.id] &&
-      !b.imageUrl.includes('blank.gif') &&
-      !b.imageUrl.includes('jazz-picnic') &&
-      !b.imageUrl.includes('rock-festival') &&
-      b.imageUrl !== '/events/media-art.png'
+      !(b.posterUrl || b.imageUrl).includes('blank.gif') &&
+      !(b.posterUrl || b.imageUrl).includes('jazz-picnic') &&
+      !(b.posterUrl || b.imageUrl).includes('rock-festival') &&
+      (b.posterUrl || b.imageUrl) !== '/events/media-art.png'
     )
 
     // 1순위: 유효 이미지 있는 행사 우선 상단 배치

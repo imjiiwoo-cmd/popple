@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import Image from 'next/image'
 import { cn } from '@/lib/utils'
 
@@ -102,6 +102,10 @@ export function EventImage({
 }: EventImageProps) {
   const [hasError, setHasError] = useState(false)
   const isInvalid = isInvalidImageUrl(src)
+
+  useEffect(() => {
+    setHasError(false)
+  }, [src])
 
   if (isInvalid || hasError) {
     return (

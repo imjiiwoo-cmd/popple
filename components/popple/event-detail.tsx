@@ -23,7 +23,10 @@ import {
   UtensilsCrossed,
   Tag,
   Ticket,
+  Pencil,
+  FileText,
 } from 'lucide-react'
+import { PopupEditorModal } from './popup-editor-modal'
 import {
   type PoppleEvent,
   type WaitingStatus,
@@ -45,15 +48,22 @@ import {
 interface EventDetailProps {
   event: PoppleEvent
   onBack: () => void
+  onEventUpdated?: (updated: PoppleEvent) => void
 }
 
 
 
-export function EventDetail({ event, onBack }: EventDetailProps) {
+export function EventDetail({ event, onBack, onEventUpdated }: EventDetailProps) {
   const containerRef = useRef<HTMLDivElement>(null)
+  const [currentEvent, setCurrentEvent] = useState<PoppleEvent>(event)
+  const [isEditModalOpen, setIsEditModalOpen] = useState(false)
   const [imageFailed, setImageFailed] = useState(false)
   const [isBookmarked, setIsBookmarked] = useState(false)
   const [toastMessage, setToastMessage] = useState<string | null>(null)
+
+  useEffect(() => {
+    setCurrentEvent(event)
+  }, [event])
 
   // 상세정보 화면 열릴 때 스크롤 항상 최상단(top: 0)으로 초기화
   useEffect(() => {
@@ -342,29 +352,56 @@ export function EventDetail({ event, onBack }: EventDetailProps) {
   }
 
   // 네이버지도 길찾기 URL (행사 주소 또는 장소명 기준)
-  const mapSearchTarget = event.location || event.title
+  const mapSearchTarget = currentEvent.location || currentEvent.title
   const naverMapUrl = `https://map.naver.com/v5/search/${encodeURIComponent(mapSearchTarget)}`
 
   // 공식 웹사이트 또는 네이버 행사 검색 결과 URL
   const officialUrl =
-    event.websiteUrl ||
-    `https://search.naver.com/search.naver?query=${encodeURIComponent(event.title)}`
+    currentEvent.reservationUrl ||
+    currentEvent.websiteUrl ||
+    `https://search.naver.com/search.naver?query=${encodeURIComponent(currentEvent.title)}`
 
   // 장소명 정제 (주소 앞 2단어 또는 타이틀 기반)
-  const placeName = event.title.length > 15 ? event.title.slice(0, 15) + '...' : event.title
-  const categoryBadge = event.category || (event.tags && event.tags[0]) || '축제'
-  const imageSrc = event.imageUrl || event.poster || ''
+  const placeName =
+    currentEvent.title.length > 15 ? currentEvent.title.slice(0, 15) + '...' : currentEvent.title
+  const categoryBadge = currentEvent.category || (currentEvent.tags && currentEvent.tags[0]) || '축제'
+  const imageSrc = currentEvent.posterUrl || currentEvent.imageUrl || currentEvent.poster || ''
 
   // 무드 태그 목록 (없을 경우 기본 태그 제공)
   const displayTags =
-    event.tags && event.tags.length > 0
-      ? event.tags.map((t) => (t.startsWith('#') ? t : `#${t}`))
+    currentEvent.tags && currentEvent.tags.length > 0
+      ? currentEvent.tags.map((t) => (t.startsWith('#') ? t : `#${t}`))
       : ['#야간축제', '#데이트', '#사진명소']
 
   // 시안의 한 줄 소개글
   const descriptionText =
-    event.description ||
+    currentEvent.summary ||
+    currentEvent.description ||
     '가을밤을 환하게 밝히는 빛과 음악의 축제예요. 산책하듯 즐기는 전시부터 특별 공연까지 다채로운 프로그램을 만나보세요.'
+
+  // 상세 안내 / 이벤트 섹션 블록 파싱 (빈 줄 기준 문단 구분 + 줄바꿈 그대로 보존)
+  const detailSections = useMemo(() => {
+    const raw = (currentEvent.detailContent || '').trim()
+    if (!raw) return []
+    return raw
+      .split(/\n{2,}/)
+      .map((block) => block.trim())
+      .filter(Boolean)
+      .map((block) => {
+        const lines = block.split('\n')
+        const firstLine = (lines[0] || '').trim()
+        const isHeaderLine =
+          lines.length > 1 &&
+          (/^\[.+\]/.test(firstLine) ||
+            /^EVENT\s*\d*/i.test(firstLine) ||
+            /^[📌📍🎁✨🗓️⏰🎟️💡🔥✅☑️⭐️🎉]/.test(firstLine) ||
+            firstLine.endsWith(':'))
+        return {
+          heading: isHeaderLine ? firstLine : null,
+          body: isHeaderLine ? lines.slice(1).join('\n').trim() : block,
+        }
+      })
+  }, [currentEvent.detailContent])
 
   return (
     <div
@@ -391,14 +428,26 @@ export function EventDetail({ event, onBack }: EventDetailProps) {
 
         <h1 className="text-base font-bold text-slate-900 tracking-tight">행사 상세</h1>
 
-        <button
-          type="button"
-          onClick={handleShare}
-          aria-label="행사 정보 공유하기"
-          className="-mr-1 flex size-10 items-center justify-center rounded-full text-slate-800 transition-colors hover:bg-slate-100 active:scale-95"
-        >
-          <Share2 className="size-5" />
-        </button>
+        <div className="flex items-center gap-1 -mr-1">
+          <button
+            type="button"
+            onClick={() => setIsEditModalOpen(true)}
+            aria-label="행사 내용 수정"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-[#E8F3FF] text-slate-700 hover:text-[#1884F7] text-xs font-bold transition-colors active:scale-95 cursor-pointer"
+          >
+            <Pencil className="size-3.5" />
+            <span>내용 수정</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleShare}
+            aria-label="행사 정보 공유하기"
+            className="flex size-9 items-center justify-center rounded-full text-slate-800 transition-colors hover:bg-slate-100 active:scale-95 cursor-pointer"
+          >
+            <Share2 className="size-5" />
+          </button>
+        </div>
       </header>
 
       {/* 메인 스크롤 콘텐츠 영역 (하단 고정 버튼 높이만큼 충분한 여백 확보) */}
@@ -406,8 +455,9 @@ export function EventDetail({ event, onBack }: EventDetailProps) {
         {/* 1번 상단: 대표 포스터 이미지 */}
         <div className="relative w-full aspect-[4/3] bg-slate-100 overflow-hidden">
           <EventImage
+            key={imageSrc}
             src={imageSrc}
-            alt={`${event.title} 대표 이미지`}
+            alt={`${currentEvent.title} 대표 이미지`}
             fill
             className="object-cover object-center"
             priority
@@ -482,7 +532,7 @@ export function EventDetail({ event, onBack }: EventDetailProps) {
           </div>
 
           <h2 className="text-2xl font-black text-slate-900 leading-tight tracking-tight break-keep">
-            {event.title}
+            {currentEvent.title}
           </h2>
 
           <p className="mt-2.5 text-sm text-slate-600 leading-relaxed break-keep">
@@ -542,22 +592,74 @@ export function EventDetail({ event, onBack }: EventDetailProps) {
 
             <div className="flex items-start">
               <span className="w-20 shrink-0 text-slate-400 font-medium">기간</span>
-              <span className="font-bold text-slate-800 break-keep">{event.date}</span>
+              <span className="font-bold text-slate-800 break-keep">{currentEvent.date}</span>
             </div>
 
             <div className="flex items-start">
               <span className="w-20 shrink-0 text-slate-400 font-medium">운영시간</span>
               <span className="font-bold text-slate-800 break-keep">
-                {event.operatingHours || '매일 18:00 — 22:00'}
+                {currentEvent.hours || currentEvent.operatingHours || '매일 11:00 — 20:00 (현장 안내 참조)'}
               </span>
             </div>
 
             <div className="flex items-start">
               <span className="w-20 shrink-0 text-slate-400 font-medium">입장료</span>
-              <span className="font-bold text-slate-800">{event.price || '무료'}</span>
+              <span className="font-bold text-slate-800">
+                {currentEvent.fee || currentEvent.price || '무료'}
+              </span>
             </div>
           </div>
         </section>
+
+        {/* [신설] 상세 안내 / 이벤트 영역 (detail_content가 있는 행사 대상 가독성 강화 렌더링) */}
+        {detailSections.length > 0 && (
+          <>
+            <hr className="my-6 border-slate-100" />
+
+            <section aria-labelledby="section-detail-content" className="px-5">
+              <div className="flex items-center justify-between gap-2 mb-4">
+                <div className="flex items-center gap-2.5">
+                  <div className="size-9 rounded-xl bg-[#E8F3FF] flex items-center justify-center text-[#1884F7]">
+                    <FileText className="size-5" />
+                  </div>
+                  <h3
+                    id="section-detail-content"
+                    className="text-lg font-bold text-slate-900 tracking-tight"
+                  >
+                    상세 안내 / 이벤트
+                  </h3>
+                </div>
+
+                {currentEvent.isCurated && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-sky-50 border border-sky-100 text-[#1884F7] text-[11px] font-bold">
+                    <Sparkles className="size-3" />
+                    <span>공식 큐레이션</span>
+                  </span>
+                )}
+              </div>
+
+              <div className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4 space-y-4">
+                {detailSections.map((section, idx) => (
+                  <div
+                    key={idx}
+                    className={
+                      idx > 0 ? 'pt-3.5 border-t border-slate-200/70' : ''
+                    }
+                  >
+                    {section.heading && (
+                      <h4 className="text-[13.5px] font-black text-slate-900 mb-1.5 tracking-tight">
+                        {section.heading}
+                      </h4>
+                    )}
+                    <p className="text-[13.5px] text-slate-700 leading-relaxed whitespace-pre-line break-keep">
+                      {section.body}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </section>
+          </>
+        )}
 
         {/* 구분선 */}
         <hr className="my-6 border-slate-100" />
@@ -602,7 +704,7 @@ export function EventDetail({ event, onBack }: EventDetailProps) {
                   {placeName}
                 </h4>
                 <p className="text-xs text-slate-400 mt-0.5 line-clamp-1 leading-normal">
-                  {event.location}
+                  {currentEvent.location}
                 </p>
               </div>
 
@@ -1210,6 +1312,19 @@ export function EventDetail({ event, onBack }: EventDetailProps) {
           </div>
         </div>
       )}
+
+      {/* 행사 내용 수정 모달 */}
+      <PopupEditorModal
+        open={isEditModalOpen}
+        mode="edit"
+        initialEvent={currentEvent}
+        onClose={() => setIsEditModalOpen(false)}
+        onSaved={(updatedPopup) => {
+          setCurrentEvent(updatedPopup)
+          onEventUpdated?.(updatedPopup)
+          showToast('행사 정보가 수정되어 Supabase에 즉시 반영되었어요! ✨')
+        }}
+      />
     </div>
   )
 }

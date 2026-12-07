@@ -1,12 +1,18 @@
+import { randomUUID } from 'node:crypto'
 import { type PoppleEvent, sortPopupsVisualFirst } from '@/lib/events'
 import { PRESET_POPUPS } from '@/lib/constants/events'
 import { getSupabaseServerClient } from '@/lib/supabaseServer'
 
 export interface PopupItem extends PoppleEvent {
-  region: '성수' | '더현대' | '홍대' | '강남' | '잠실' | string
+  region: '성수' | '더현대' | '홍대' | '강남' | '잠실' | '기타' | string
   fee?: string
+  hours?: string
+  posterUrl?: string
+  summary?: string
+  detailContent?: string
   reservationUrl?: string
   officialQuery?: string
+  isCurated?: boolean
   createdAt?: string
 }
 
@@ -17,10 +23,15 @@ export interface SupabasePopupRow {
   location: string | null
   start_date: string | null
   end_date: string | null
+  hours?: string | null
   fee: string | null
-  description: string | null
+  poster_url?: string | null
   image_url: string | null
+  summary?: string | null
+  description: string | null
+  detail_content?: string | null
   reservation_url: string | null
+  is_curated?: boolean | null
   created_at?: string | null
 }
 
@@ -32,13 +43,21 @@ export interface DeduplicatablePopup {
   end_date?: string | null
   startDate?: string | null
   endDate?: string | null
+  hours?: string | null
   fee?: string | null
   price?: string | null
+  summary?: string | null
   description?: string | null
+  detail_content?: string | null
+  detailContent?: string | null
+  poster_url?: string | null
+  posterUrl?: string | null
   image_url?: string | null
   imageUrl?: string | null
   reservation_url?: string | null
   reservationUrl?: string | null
+  is_curated?: boolean | null
+  isCurated?: boolean | null
 }
 
 // -------------------------------------------------------------
@@ -296,10 +315,12 @@ const BAD_IMAGE_TITLE_PATTERNS = [
 
 /**
  * 일반 브랜드 로고/아이콘/배너 등 포스터로 부적합한 이미지 URL인지 판별
+ * - 사용자가 직접 첨부한 Base64 이미지(data:image/...)는 항상 유효한 포스터로 허용
  */
 export function isLikelyLogoOrBannerImage(url?: string | null, imageTitle?: string | null): boolean {
   if (!url || typeof url !== 'string') return true
   const trimmed = url.trim()
+  if (trimmed.startsWith('data:image/')) return false
   if (!trimmed.startsWith('http')) return true
 
   const lowerUrl = trimmed.toLowerCase()
@@ -323,18 +344,26 @@ export function isLikelyLogoOrBannerImage(url?: string | null, imageTitle?: stri
 
 /**
  * 중복 팝업 중 가장 정보가 완전한 대표 항목을 선택하기 위한 품질 점수 계산
+ * - 수동 등록/수정(is_curated = true) 항목은 최우선 보존(+1000점)
  */
 export function scorePopupCompleteness(p: DeduplicatablePopup): number {
   let score = 0
 
-  const img = (p.image_url || p.imageUrl || '').trim()
+  if (p.is_curated || p.isCurated) {
+    score += 1000
+  }
+
+  const img = (p.poster_url || p.posterUrl || p.image_url || p.imageUrl || '').trim()
   if (img && !isLikelyLogoOrBannerImage(img)) {
     score += 45
   } else if (img) {
     score += 5
   }
 
-  const desc = (p.description || '').trim()
+  const detail = (p.detail_content || p.detailContent || '').trim()
+  if (detail.length >= 20) score += 30
+
+  const desc = (p.summary || p.description || '').trim()
   if (desc.length >= 30) score += 20
   else if (desc.length >= 12) score += 10
 
@@ -535,6 +564,33 @@ function buildPopupTags(region: string, title: string, fee?: string | null): str
   return Array.from(tags).slice(0, 4)
 }
 
+const CURATED_FALLBACK_DELIMITER = '\n\n---[POPPLE_CURATED_META]---\n'
+
+interface CuratedMetaFallback {
+  hours?: string
+  detailContent?: string
+  isCurated?: boolean
+}
+
+function unpackFallbackMeta(rawDescription?: string | null): {
+  cleanDescription: string
+  meta: CuratedMetaFallback | null
+} {
+  const text = (rawDescription || '').trim()
+  const idx = text.indexOf(CURATED_FALLBACK_DELIMITER)
+  if (idx === -1) {
+    return { cleanDescription: text, meta: null }
+  }
+  const cleanDescription = text.slice(0, idx).trim()
+  const jsonPart = text.slice(idx + CURATED_FALLBACK_DELIMITER.length).trim()
+  try {
+    const parsed = JSON.parse(jsonPart) as CuratedMetaFallback
+    return { cleanDescription, meta: parsed }
+  } catch {
+    return { cleanDescription, meta: null }
+  }
+}
+
 /**
  * Supabase public.popups 행을 프론트엔드/API 공용 PopupItem으로 변환
  */
@@ -543,9 +599,23 @@ export function mapSupabasePopupToItem(row: SupabasePopupRow, todayIso?: string)
   const startDate = toCompactYmd(row.start_date)
   const endDate = toCompactYmd(row.end_date)
   const fee = (row.fee || '').trim() || '무료 입장'
-  const rawImage = (row.image_url || '').trim()
-  const imageUrl = isLikelyLogoOrBannerImage(rawImage) ? '' : rawImage
+
+  const { cleanDescription, meta } = unpackFallbackMeta(row.description)
+  const isCurated = Boolean(row.is_curated || meta?.isCurated)
+
+  const rawPoster = (row.poster_url || row.image_url || '').trim()
+  // 직접 큐레이션한 행사는 사용자가 지정한 포스터 URL/Base64를 그대로 존중
+  const imageUrl =
+    isCurated && rawPoster
+      ? rawPoster
+      : isLikelyLogoOrBannerImage(rawPoster)
+        ? ''
+        : rawPoster
+
   const reservationUrl = (row.reservation_url || '').trim()
+  const hours = (row.hours || meta?.hours || '').trim()
+  const summary = (row.summary || '').trim() || cleanDescription || `${row.title} 팝업스토어`
+  const detailContent = (row.detail_content || meta?.detailContent || '').trim()
 
   return {
     id: String(row.id),
@@ -555,17 +625,23 @@ export function mapSupabasePopupToItem(row: SupabasePopupRow, todayIso?: string)
     date: formatPopupDisplayDate(row.start_date, row.end_date, todayIso),
     startDate: startDate || undefined,
     endDate: endDate || undefined,
+    hours: hours || undefined,
+    operatingHours: hours || undefined,
     fee,
     price: fee,
-    description: (row.description || '').trim() || `${row.title} 팝업스토어`,
+    summary,
+    description: summary,
+    detailContent: detailContent || undefined,
     imageUrl,
     poster: imageUrl,
+    posterUrl: imageUrl || undefined,
     reservationUrl: reservationUrl || undefined,
     websiteUrl:
       reservationUrl ||
       `https://m.search.naver.com/search.naver?query=${encodeURIComponent(`${row.title} 팝업스토어`)}`,
     tags: buildPopupTags(region, row.title, fee),
     category: '팝업스토어',
+    isCurated,
     createdAt: row.created_at || undefined,
   }
 }
@@ -608,7 +684,8 @@ export function getPresetPopupItems(): PopupItem[] {
 
 /**
  * Supabase public.popups 테이블에서 진행 중 팝업 목록 조회
- * - 테이블에 데이터가 있으면 중복 제거 후 Supabase 데이터만 반환
+ * - select('*')로 확장 컬럼(hours, poster_url, summary, detail_content, is_curated) 유무와 관계없이 안전 조회
+ * - 직접 큐레이션한 행사(is_curated = true)를 최상단에 우선 노출
  * - 테이블이 비어있거나 조회 불가할 때만 기존 정적 프리셋을 보조용으로 반환
  */
 export async function fetchPopupsFromSupabase(regionParam?: string): Promise<{
@@ -622,16 +699,14 @@ export async function fetchPopupsFromSupabase(regionParam?: string): Promise<{
     const supabase = getSupabaseServerClient()
     const { data, error } = await supabase
       .from('popups')
-      .select(
-        'id, title, region, location, start_date, end_date, fee, description, image_url, reservation_url, created_at',
-      )
+      .select('*')
       .gte('end_date', todayIso)
       .order('end_date', { ascending: true })
       .order('created_at', { ascending: false })
 
     if (!error && Array.isArray(data) && data.length > 0) {
       const mapped = data.map((row) => mapSupabasePopupToItem(row as SupabasePopupRow, todayIso))
-      // 프론트엔드 노출 전 중복 팝업 최종 병합/제거
+      // 프론트엔드 노출 전 중복 팝업 최종 병합/제거 (isCurated 항목이 무조건 우선 보존됨)
       const { unique: deduped } = deduplicatePopups(mapped)
       const filtered = filterPopupsByRegion(deduped, regionParam)
       return {
@@ -655,6 +730,213 @@ export async function fetchPopupsFromSupabase(regionParam?: string): Promise<{
     popups: sortPopupsVisualFirst(filteredPreset),
     allCount: presetItems.length,
     source: 'preset',
+  }
+}
+
+export interface CuratedPopupInput {
+  id?: string
+  title: string
+  region?: string
+  location?: string
+  start_date: string
+  end_date: string
+  hours?: string
+  fee?: string
+  poster_url?: string
+  summary?: string
+  detail_content?: string
+  reservation_url?: string
+}
+
+const OPTIONAL_SCHEMA_COLUMNS = ['hours', 'poster_url', 'summary', 'detail_content', 'is_curated'] as const
+
+function extractMissingColumnName(errorMessage: string): string | null {
+  const msg = errorMessage || ''
+  // PostgREST: Could not find the 'detail_content' column of 'popups' in the schema cache
+  const postgrestMatch = msg.match(/Could not find the '([^']+)' column/i)
+  if (postgrestMatch) return postgrestMatch[1]
+  // Postgres: column "detail_content" of relation "popups" does not exist
+  const pgMatch = msg.match(/column "([^"]+)" of relation/i)
+  if (pgMatch) return pgMatch[1]
+  return null
+}
+
+/**
+ * 수동 팝업 등록(POST) 및 수정(PATCH)을 Supabase public.popups에 안전하게 저장
+ * - 신규 확장 컬럼(hours, poster_url, summary, detail_content, is_curated)이 DB에 아직 없는 경우에도
+ *   오류로 실패하지 않고 누락 컬럼을 자동 감지·폴백 저장합니다.
+ */
+export async function saveCuratedPopupToSupabase(
+  input: CuratedPopupInput,
+  mode: 'create' | 'edit',
+): Promise<{
+  popup: PopupItem
+  schemaNotice?: string
+}> {
+  const todayIso = getTodayIsoDateKST()
+  const supabase = getSupabaseServerClient()
+
+  const title = input.title.trim()
+  const location = (input.location || '').trim()
+  const region = (input.region || '').trim() || inferPopupRegion(location, title)
+  let startDate = normalizeToIsoDate(input.start_date) || todayIso
+  let endDate = normalizeToIsoDate(input.end_date) || startDate
+  if (startDate > endDate) {
+    const tmp = startDate
+    startDate = endDate
+    endDate = tmp
+  }
+
+  const hours = (input.hours || '').trim()
+  const fee = (input.fee || '').trim() || '무료 입장'
+  const posterUrl = (input.poster_url || '').trim()
+  const summary = (input.summary || '').trim()
+  const detailContent = (input.detail_content || '').trim()
+  const reservationUrl = (input.reservation_url || '').trim()
+
+  const fullPayload: Record<string, unknown> = {
+    title,
+    region,
+    location: location || `[${region}] 서울 팝업스토어`,
+    start_date: startDate,
+    end_date: endDate,
+    hours,
+    fee,
+    poster_url: posterUrl,
+    image_url: posterUrl,
+    summary: summary || `${title} 팝업스토어`,
+    description: summary || `${title} 팝업스토어`,
+    detail_content: detailContent,
+    reservation_url: reservationUrl,
+    is_curated: true,
+  }
+
+  const strippedColumns = new Set<string>()
+  let schemaNotice: string | undefined
+
+  const buildPayload = () => {
+    const payload: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(fullPayload)) {
+      if (!strippedColumns.has(k)) {
+        payload[k] = v
+      }
+    }
+    // 신규 컬럼이 아직 테이블에 없을 때 description에 메타데이터를 무손실 보존
+    if (
+      strippedColumns.has('detail_content') ||
+      strippedColumns.has('hours') ||
+      strippedColumns.has('is_curated')
+    ) {
+      const meta: CuratedMetaFallback = {
+        hours: hours || undefined,
+        detailContent: detailContent || undefined,
+        isCurated: true,
+      }
+      const baseSummary = summary || `${title} 팝업스토어`
+      payload.description = `${baseSummary}${CURATED_FALLBACK_DELIMITER}${JSON.stringify(meta)}`
+    }
+    return payload
+  }
+
+  const executeWrite = async (targetMode: 'create' | 'edit', targetId?: string) => {
+    for (let attempt = 0; attempt <= OPTIONAL_SCHEMA_COLUMNS.length + 1; attempt++) {
+      const payload = buildPayload()
+
+      if (targetMode === 'edit' && targetId) {
+        const res = await supabase
+          .from('popups')
+          .update(payload)
+          .eq('id', targetId)
+          .select('*')
+
+        if (!res.error) {
+          if (Array.isArray(res.data) && res.data.length > 0) {
+            return res.data[0] as SupabasePopupRow
+          }
+          // 해당 ID가 DB에 없는 경우(프리셋/외부 행사 수정 등) 신규 큐레이션으로 자동 등록
+          return null
+        }
+
+        const missingCol = extractMissingColumnName(res.error.message)
+        if (missingCol && (OPTIONAL_SCHEMA_COLUMNS as readonly string[]).includes(missingCol)) {
+          strippedColumns.add(missingCol)
+          schemaNotice =
+            'Supabase public.popups 테이블에 확장 컬럼(supabase/popups_schema.sql)을 적용하면 더 깔끔하게 저장됩니다.'
+          continue
+        }
+
+        // UUID 타입 불일치(예: popup_preset_01 같은 기존 ID) 시 신규 등록으로 전환
+        if (res.error.code === '22P02' || res.error.message.toLowerCase().includes('invalid input syntax')) {
+          return null
+        }
+
+        throw new Error(res.error.message)
+      }
+
+      // create 모드
+      let res = await supabase.from('popups').insert(payload).select('*')
+
+      if (res.error && res.error.message.toLowerCase().includes('null value in column "id"')) {
+        res = await supabase
+          .from('popups')
+          .insert({ id: randomUUID(), ...payload })
+          .select('*')
+      }
+
+      if (!res.error && Array.isArray(res.data) && res.data.length > 0) {
+        return res.data[0] as SupabasePopupRow
+      }
+
+      if (res.error) {
+        const missingCol = extractMissingColumnName(res.error.message)
+        if (missingCol && (OPTIONAL_SCHEMA_COLUMNS as readonly string[]).includes(missingCol)) {
+          strippedColumns.add(missingCol)
+          schemaNotice =
+            'Supabase public.popups 테이블에 확장 컬럼(supabase/popups_schema.sql)을 적용하면 더 깔끔하게 저장됩니다.'
+          continue
+        }
+
+        // 동일 제목이 이미 DB에 존재하는 경우(unique index 23505) 해당 행을 최신 큐레이션 내용으로 업데이트
+        if (res.error.code === '23505' || res.error.message.toLowerCase().includes('duplicate')) {
+          const { data: existingByTitle } = await supabase
+            .from('popups')
+            .select('id')
+            .ilike('title', title)
+            .limit(1)
+
+          if (Array.isArray(existingByTitle) && existingByTitle[0]?.id) {
+            const updatedRow = await supabase
+              .from('popups')
+              .update(payload)
+              .eq('id', existingByTitle[0].id)
+              .select('*')
+            if (!updatedRow.error && Array.isArray(updatedRow.data) && updatedRow.data.length > 0) {
+              return updatedRow.data[0] as SupabasePopupRow
+            }
+          }
+        }
+
+        throw new Error(res.error.message)
+      }
+    }
+
+    throw new Error('팝업 저장 중 알 수 없는 오류가 발생했습니다.')
+  }
+
+  let savedRow: SupabasePopupRow | null = null
+  if (mode === 'edit' && input.id) {
+    savedRow = await executeWrite('edit', input.id)
+  }
+  if (!savedRow) {
+    savedRow = await executeWrite('create')
+  }
+  if (!savedRow) {
+    throw new Error('Supabase에 팝업 데이터를 저장하지 못했습니다.')
+  }
+
+  return {
+    popup: mapSupabasePopupToItem(savedRow, todayIso),
+    schemaNotice,
   }
 }
 
