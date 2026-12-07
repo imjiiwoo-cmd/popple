@@ -1521,8 +1521,8 @@ export function MyScreen({
               >
                 {selectedCouponSpot.category}
               </span>
-              <span className="text-[10px] font-bold text-amber-600 bg-amber-50 border border-amber-200/60 px-2 py-0.5 rounded-full">
-                {selectedCouponSpot.coupon.dday} 남음
+              <span className="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200/70 px-2 py-0.5 rounded-full">
+                상시 체험
               </span>
               <span className="text-[10px] font-black text-[#1884F7] bg-sky-50 border border-sky-200/80 px-2 py-0.5 rounded-full">
                 가상 체험용

@@ -251,8 +251,8 @@ export function CouponScreen({
                       >
                         {coupon.badge}
                       </span>
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 border border-slate-200">
-                        체험용
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200/70">
+                        상시 체험
                       </span>
                     </div>
                     <h2 className="text-sm sm:text-base font-black text-slate-900 leading-snug">

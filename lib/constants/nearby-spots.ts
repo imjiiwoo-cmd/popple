@@ -37,10 +37,10 @@ const SEONGSU_RESTAURANT: NearbySpot = {
   coupon: {
     title: '포플러 전용 10% 할인',
     discount: '10% OFF',
-    dday: 'D-7',
+    dday: '상시 체험',
     code: 'POPPLE-SEONGSU-10',
     benefit: '식사 메뉴 2인 이상 주문 시 10% 현장 즉시 할인',
-    validUntil: '2026.11.30까지',
+    validUntil: '상시 체험 가능 (시연용)',
   },
   waitingStatus: 'CROWDED',
 }
@@ -55,10 +55,10 @@ const SEONGSU_CAFE: NearbySpot = {
   coupon: {
     title: '음료 주문 시 1,000원 할인',
     discount: '1,000원 OFF',
-    dday: 'D-14',
+    dday: '상시 체험',
     code: 'POPPLE-DAELIM-1K',
     benefit: '제조 음료 주문 시 1,000원 즉시 할인',
-    validUntil: '2026.11.30까지',
+    validUntil: '상시 체험 가능 (시연용)',
   },
   waitingStatus: 'NORMAL',
 }
@@ -74,10 +74,10 @@ const JONGNO_RESTAURANT: NearbySpot = {
   coupon: {
     title: '포플러 전용 10% 할인',
     discount: '10% OFF',
-    dday: 'D-10',
+    dday: '상시 체험',
     code: 'POPPLE-JONGNO-10',
     benefit: '식사 메뉴 주문 시 10% 현장 즉시 할인',
-    validUntil: '2026.11.30까지',
+    validUntil: '상시 체험 가능 (시연용)',
   },
   waitingStatus: 'NORMAL',
 }
@@ -92,10 +92,10 @@ const JONGNO_CAFE: NearbySpot = {
   coupon: {
     title: '타르트 세트 1,500원 할인',
     discount: '1,500원 OFF',
-    dday: 'D-7',
+    dday: '상시 체험',
     code: 'POPPLE-TONGIN-15',
     benefit: '음료 + 타르트 2개 세트 구매 시 1,500원 즉시 할인',
-    validUntil: '2026.11.30까지',
+    validUntil: '상시 체험 가능 (시연용)',
   },
   waitingStatus: 'SMOOTH',
 }
@@ -111,10 +111,10 @@ const JAMSIL_RESTAURANT: NearbySpot = {
   coupon: {
     title: '버거 세트 10% 할인',
     discount: '10% OFF',
-    dday: 'D-7',
+    dday: '상시 체험',
     code: 'POPPLE-DOWNTOWN-10',
     benefit: '버거 세트 메뉴 주문 시 10% 즉시 할인',
-    validUntil: '2026.11.30까지',
+    validUntil: '상시 체험 가능 (시연용)',
   },
 }
 
@@ -128,10 +128,10 @@ const JAMSIL_CAFE: NearbySpot = {
   coupon: {
     title: '드립커피 1,000원 할인',
     discount: '1,000원 OFF',
-    dday: 'D-12',
+    dday: '상시 체험',
     code: 'POPPLE-SWEDISH-1K',
     benefit: '필터 드립커피 주문 시 1,000원 즉시 할인',
-    validUntil: '2026.11.30까지',
+    validUntil: '상시 체험 가능 (시연용)',
   },
 }
 
@@ -146,10 +146,10 @@ const HONGDAE_RESTAURANT: NearbySpot = {
   coupon: {
     title: '식사 10% 현장 할인',
     discount: '10% OFF',
-    dday: 'D-7',
+    dday: '상시 체험',
     code: 'POPPLE-SOYYEON-10',
     benefit: '국수 및 사이드 주문 시 10% 현장 즉시 할인',
-    validUntil: '2026.11.30까지',
+    validUntil: '상시 체험 가능 (시연용)',
   },
 }
 
@@ -163,10 +163,10 @@ const HONGDAE_CAFE: NearbySpot = {
   coupon: {
     title: '시그니처 음료 1,000원 할인',
     discount: '1,000원 OFF',
-    dday: 'D-14',
+    dday: '상시 체험',
     code: 'POPPLE-TAILOR-1K',
     benefit: '시그니처 커피 메뉴 주문 시 1,000원 즉시 할인',
-    validUntil: '2026.11.30까지',
+    validUntil: '상시 체험 가능 (시연용)',
   },
 }
 
@@ -181,10 +181,10 @@ const GANGNAM_RESTAURANT: NearbySpot = {
   coupon: {
     title: '포플러 전용 10% 할인',
     discount: '10% OFF',
-    dday: 'D-7',
+    dday: '상시 체험',
     code: 'POPPLE-TAMTAM-10',
     benefit: '메인 쌀국수 주문 시 10% 현장 즉시 할인',
-    validUntil: '2026.11.30까지',
+    validUntil: '상시 체험 가능 (시연용)',
   },
 }
 
@@ -198,10 +198,10 @@ const GANGNAM_CAFE: NearbySpot = {
   coupon: {
     title: '베이커리 15% 할인',
     discount: '15% OFF',
-    dday: 'D-10',
+    dday: '상시 체험',
     code: 'POPPLE-ALVER-15',
     benefit: '베이커리 2종 이상 구매 시 15% 즉시 할인',
-    validUntil: '2026.11.30까지',
+    validUntil: '상시 체험 가능 (시연용)',
   },
 }
 
@@ -216,10 +216,10 @@ const SUWON_RESTAURANT: NearbySpot = {
   coupon: {
     title: '포플러 전용 10% 할인',
     discount: '10% OFF',
-    dday: 'D-8',
+    dday: '상시 체험',
     code: 'POPPLE-SUWON-10',
     benefit: '식사 메뉴 2인 이상 주문 시 10% 현장 즉시 할인',
-    validUntil: '2026.11.30까지',
+    validUntil: '상시 체험 가능 (시연용)',
   },
 }
 
@@ -233,10 +233,10 @@ const SUWON_CAFE: NearbySpot = {
   coupon: {
     title: '음료 주문 시 1,000원 할인',
     discount: '1,000원 OFF',
-    dday: 'D-12',
+    dday: '상시 체험',
     code: 'POPPLE-JUNGJI-1K',
     benefit: '제조 음료 주문 시 1,000원 즉시 할인',
-    validUntil: '2026.11.30까지',
+    validUntil: '상시 체험 가능 (시연용)',
   },
 }
 
@@ -251,10 +251,10 @@ const DEFAULT_RESTAURANT: NearbySpot = {
   coupon: {
     title: '포플러 전용 10% 할인',
     discount: '10% OFF',
-    dday: 'D-7',
+    dday: '상시 체험',
     code: 'POPPLE2026',
     benefit: '식사 메뉴 2인 이상 주문 시 10% 즉시 할인',
-    validUntil: '2026.11.30까지',
+    validUntil: '상시 체험 가능 (시연용)',
   },
 }
 
@@ -268,10 +268,10 @@ const DEFAULT_CAFE: NearbySpot = {
   coupon: {
     title: '음료 주문 시 1,000원 할인',
     discount: '1,000원 OFF',
-    dday: 'D-14',
+    dday: '상시 체험',
     code: 'POPPLECAFE',
     benefit: '제조 음료 주문 시 1,000원 즉시 할인',
-    validUntil: '2026.11.30까지',
+    validUntil: '상시 체험 가능 (시연용)',
   },
 }
 

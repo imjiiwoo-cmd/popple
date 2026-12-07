@@ -25,7 +25,7 @@ export const INITIAL_COUPONS: PoppleCoupon[] = [
     title: '행사장 인근 제휴 맛집·카페 5천원 할인',
     place: '행사장 반경 2km 이내 등록 제휴 가맹점',
     description: '최소 결제 금액 15,000원 이상 • 현장 결제 시 제시',
-    validUntil: '2026.11.30까지',
+    validUntil: '상시 체험 가능 (시연용)',
     icon: '🎉',
   },
   {
@@ -37,7 +37,7 @@ export const INITIAL_COUPONS: PoppleCoupon[] = [
     title: '주말 축제 플리마켓·체험부스 전용 바우처',
     place: '축제 행사장 내 공식 인증 체험·판매 부스',
     description: '최소 주문 금액 10,000원 이상 • 현장 결제 시 제시',
-    validUntil: '2026.11.30까지',
+    validUntil: '상시 체험 가능 (시연용)',
     icon: '🎉',
   },
   {
@@ -49,7 +49,7 @@ export const INITIAL_COUPONS: PoppleCoupon[] = [
     title: '팝플 축제 나들이 웰컴 상생 바우처 1만원권',
     place: '전국 축제·팝업 공식 제휴 가맹점 전점',
     description: '최소 결제 금액 30,000원 이상 • 현장 결제 시 제시',
-    validUntil: '2026.12.31까지',
+    validUntil: '상시 체험 가능 (시연용)',
     icon: '🎉',
   },
 ]
@@ -65,7 +65,11 @@ export function getUserCoupons(): PoppleCoupon[] {
       return INITIAL_COUPONS
     }
     const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : INITIAL_COUPONS
+    if (!Array.isArray(parsed) || parsed.length === 0) return INITIAL_COUPONS
+    return parsed.map((c: PoppleCoupon) => ({
+      ...c,
+      validUntil: '상시 체험 가능 (시연용)',
+    }))
   } catch {
     return INITIAL_COUPONS
   }
