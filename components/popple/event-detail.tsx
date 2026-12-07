@@ -1185,61 +1185,80 @@ export function EventDetail({ event, onBack, onEventUpdated }: EventDetailProps)
               )}
             </p>
 
-            {/* 선택 버튼 (4개 칩 형태) */}
+            {/* 선택 버튼 (5개 구간: 상단 2열 / 중단 2열 / 하단 1열 전체 폭) */}
             <div className="grid grid-cols-2 gap-2.5 w-full mt-5">
+              {/* 1) 대기 없음 (10분 미만) */}
               <button
                 type="button"
                 onClick={() => handleSelectWaitingStatus('SMOOTH')}
-                className="flex flex-col items-center justify-center py-3.5 px-3 rounded-2xl border-2 border-emerald-300 bg-emerald-50/70 hover:bg-emerald-100 active:scale-95 transition-all text-emerald-950 font-bold shadow-xs cursor-pointer group"
+                className="flex flex-col items-center justify-center py-3 px-3 rounded-2xl border-2 border-emerald-300 bg-emerald-50/70 hover:bg-emerald-100 active:scale-95 transition-all text-emerald-950 font-bold shadow-xs cursor-pointer group"
               >
                 <div className="flex items-center gap-1.5 text-sm font-black">
                   <span>🟢</span>
                   <span>대기 없음</span>
                 </div>
-                <span className="text-[11px] text-emerald-700/90 font-medium mt-1">
+                <span className="text-[11px] text-emerald-700/90 font-medium mt-0.5">
                   10분 미만
                 </span>
               </button>
 
+              {/* 2) 10~30분 (보통) */}
               <button
                 type="button"
                 onClick={() => handleSelectWaitingStatus('NORMAL')}
-                className="flex flex-col items-center justify-center py-3.5 px-3 rounded-2xl border-2 border-amber-300 bg-amber-50/70 hover:bg-amber-100 active:scale-95 transition-all text-amber-950 font-bold shadow-xs cursor-pointer group"
+                className="flex flex-col items-center justify-center py-3 px-3 rounded-2xl border-2 border-amber-300 bg-amber-50/70 hover:bg-amber-100 active:scale-95 transition-all text-amber-950 font-bold shadow-xs cursor-pointer group"
               >
                 <div className="flex items-center gap-1.5 text-sm font-black">
                   <span>🟡</span>
                   <span>10~30분</span>
                 </div>
-                <span className="text-[11px] text-amber-700/90 font-medium mt-1">
+                <span className="text-[11px] text-amber-700/90 font-medium mt-0.5">
                   보통
                 </span>
               </button>
 
+              {/* 3) 30~60분 (약간 혼잡) */}
               <button
                 type="button"
-                onClick={() => handleSelectWaitingStatus('CROWDED')}
-                className="flex flex-col items-center justify-center py-3.5 px-3 rounded-2xl border-2 border-orange-300 bg-orange-50/70 hover:bg-orange-100 active:scale-95 transition-all text-orange-950 font-bold shadow-xs cursor-pointer group"
+                onClick={() => handleSelectWaitingStatus('SLIGHTLY_CROWDED')}
+                className="flex flex-col items-center justify-center py-3 px-3 rounded-2xl border-2 border-orange-300 bg-orange-50/70 hover:bg-orange-100 active:scale-95 transition-all text-orange-950 font-bold shadow-xs cursor-pointer group"
               >
                 <div className="flex items-center gap-1.5 text-sm font-black">
                   <span>🟠</span>
+                  <span>30~60분</span>
+                </div>
+                <span className="text-[11px] text-orange-700/90 font-medium mt-0.5">
+                  약간 혼잡
+                </span>
+              </button>
+
+              {/* 4) 1시간 이상 (혼잡) */}
+              <button
+                type="button"
+                onClick={() => handleSelectWaitingStatus('CROWDED')}
+                className="flex flex-col items-center justify-center py-3 px-3 rounded-2xl border-2 border-rose-300 bg-rose-50/70 hover:bg-rose-100 active:scale-95 transition-all text-rose-950 font-bold shadow-xs cursor-pointer group"
+              >
+                <div className="flex items-center gap-1.5 text-sm font-black">
+                  <span>🔴</span>
                   <span>1시간 이상</span>
                 </div>
-                <span className="text-[11px] text-orange-700/90 font-medium mt-1">
+                <span className="text-[11px] text-rose-700/90 font-medium mt-0.5">
                   혼잡
                 </span>
               </button>
 
+              {/* 5) 현장 마감 (금일 마감) - 하단 1열 전체 폭 */}
               <button
                 type="button"
                 onClick={() => handleSelectWaitingStatus('CLOSED')}
-                className="flex flex-col items-center justify-center py-3.5 px-3 rounded-2xl border-2 border-rose-300 bg-rose-50/70 hover:bg-rose-100 active:scale-95 transition-all text-rose-950 font-bold shadow-xs cursor-pointer group"
+                className="col-span-2 flex items-center justify-center gap-2 py-3 px-4 rounded-2xl border-2 border-slate-300 bg-slate-100/80 hover:bg-slate-200/80 active:scale-[0.98] transition-all text-slate-900 font-bold shadow-xs cursor-pointer group"
               >
-                <div className="flex items-center gap-1.5 text-sm font-black">
-                  <span>🔴</span>
+                <span className="text-sm font-black flex items-center gap-1.5">
+                  <span>⛔</span>
                   <span>현장 마감</span>
-                </div>
-                <span className="text-[11px] text-rose-700/90 font-medium mt-1">
-                  금일 마감
+                </span>
+                <span className="text-[11px] text-slate-500 font-semibold">
+                  (금일 마감)
                 </span>
               </button>
             </div>
@@ -1283,7 +1302,7 @@ export function EventDetail({ event, onBack, onEventUpdated }: EventDetailProps)
             </button>
 
             {/* 상단 뱃지 & 타이틀 */}
-            <div className="flex items-center gap-1.5 mb-1">
+            <div className="flex items-center justify-center gap-1.5 mb-1 flex-wrap">
               <span
                 className={`text-[10px] font-black px-2 py-0.5 rounded-full text-white ${
                   selectedCouponSpot.category === '식당' ? 'bg-[#F43F5E]' : 'bg-[#1884F7]'
@@ -1293,6 +1312,9 @@ export function EventDetail({ event, onBack, onEventUpdated }: EventDetailProps)
               </span>
               <span className="text-[10px] font-bold text-amber-600 bg-amber-50 border border-amber-200/60 px-2 py-0.5 rounded-full">
                 {selectedCouponSpot.coupon.dday} 남음
+              </span>
+              <span className="text-[10px] font-black text-[#1884F7] bg-sky-50 border border-sky-200/80 px-2 py-0.5 rounded-full">
+                가상 체험용
               </span>
             </div>
 
@@ -1310,7 +1332,7 @@ export function EventDetail({ event, onBack, onEventUpdated }: EventDetailProps)
             </div>
 
             {/* 가상 모바일 바코드 그래픽 */}
-            <div className="my-5 w-full bg-slate-50 rounded-2xl border border-dashed border-slate-300 p-4 flex flex-col items-center">
+            <div className="mt-5 mb-3 w-full bg-slate-50 rounded-2xl border border-dashed border-slate-300 p-4 flex flex-col items-center">
               {/* 바코드 바 (Vertical Stripes) */}
               <div className="h-14 w-full flex items-center justify-center gap-1 sm:gap-1.5 px-2 overflow-hidden select-none">
                 {[3, 1, 4, 2, 5, 1, 3, 2, 4, 1, 3, 5, 2, 1, 4, 2, 3, 1, 5, 2, 4, 1, 3].map((w, i) => (
@@ -1329,11 +1351,16 @@ export function EventDetail({ event, onBack, onEventUpdated }: EventDetailProps)
 
               {/* 유효기간 */}
               <span className="text-[10px] text-slate-400 font-medium mt-1">
-                유효기간: {selectedCouponSpot.coupon.validUntil}
+                유효기간: 상시 체험 가능 (시연용)
               </span>
             </div>
 
-            {/* [직원 확인 및 사용하기] 버튼 */}
+            {/* 시연용 가상 쿠폰 명확화 안내 문구 */}
+            <p className="mb-4 text-[11px] font-semibold text-slate-500 bg-slate-100/80 border border-slate-200/70 rounded-xl px-3 py-2 leading-snug break-keep w-full">
+              ※ 본 바코드는 서비스 기능 시연을 위한 가상 쿠폰이며, 실제 매장에서 사용할 수 없습니다.
+            </p>
+
+            {/* [가상 쿠폰 사용 체험하기] 버튼 */}
             {usedCouponCodes[selectedCouponSpot.coupon.code] ? (
               <button
                 type="button"
@@ -1341,7 +1368,7 @@ export function EventDetail({ event, onBack, onEventUpdated }: EventDetailProps)
                 className="w-full py-3.5 rounded-2xl bg-slate-100 text-slate-400 font-bold text-sm cursor-not-allowed flex items-center justify-center gap-1.5"
               >
                 <Check className="size-4 stroke-[3]" />
-                <span>사용 완료된 쿠폰입니다</span>
+                <span>체험 완료된 가상 쿠폰입니다</span>
               </button>
             ) : (
               <button
@@ -1350,12 +1377,12 @@ export function EventDetail({ event, onBack, onEventUpdated }: EventDetailProps)
                 className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#1884F7] to-sky-500 hover:from-blue-600 hover:to-sky-600 active:scale-[0.98] text-white font-black text-sm shadow-md shadow-sky-500/20 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Ticket className="size-4" />
-                <span>직원 확인 및 사용하기</span>
+                <span>가상 쿠폰 사용 체험하기</span>
               </button>
             )}
 
-            <p className="text-[10.5px] text-slate-400 mt-2.5">
-              주문 또는 결제 시 매장 직원에게 위 바코드를 제시해 주세요.
+            <p className="text-[10.5px] text-slate-400 mt-2.5 break-keep">
+              제휴 매장 현장 제시 인터랙션을 미리 체험해 볼 수 있는 화면입니다.
             </p>
           </div>
         </div>

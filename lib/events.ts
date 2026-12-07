@@ -1,4 +1,4 @@
-export type WaitingStatus = 'SMOOTH' | 'NORMAL' | 'CROWDED' | 'CLOSED'
+export type WaitingStatus = 'SMOOTH' | 'NORMAL' | 'SLIGHTLY_CROWDED' | 'CROWDED' | 'CLOSED'
 
 export interface WaitingStatusConfig {
   status: WaitingStatus
@@ -17,45 +17,56 @@ export const WAITING_STATUS_CONFIG: Record<WaitingStatus, WaitingStatusConfig> =
     status: 'SMOOTH',
     label: '원활',
     emoji: '🟢',
-    badgeText: '🟢 원활 (대기 없음)',
+    badgeText: '🟢 원활 (10분 미만)',
     dotColor: 'bg-emerald-500',
     bgClass: 'bg-emerald-50 text-emerald-700',
     borderClass: 'border-emerald-200/80',
     textClass: 'text-emerald-700',
-    desc: '대기 없음 / 10분 미만',
+    desc: '10분 미만',
   },
   NORMAL: {
     status: 'NORMAL',
     label: '보통',
     emoji: '🟡',
-    badgeText: '🟡 보통 (대기 20~30분)',
+    badgeText: '🟡 보통 (10~30분)',
     dotColor: 'bg-amber-400',
     bgClass: 'bg-amber-50 text-amber-800',
     borderClass: 'border-amber-200/80',
     textClass: 'text-amber-800',
-    desc: '대기 약 20~30분',
+    desc: '10~30분',
   },
-  CROWDED: {
-    status: 'CROWDED',
-    label: '혼잡',
+  SLIGHTLY_CROWDED: {
+    status: 'SLIGHTLY_CROWDED',
+    label: '약간 혼잡',
     emoji: '🟠',
-    badgeText: '🟠 혼잡 (대기 1시간 이상)',
+    badgeText: '🟠 약간 혼잡 (30~60분)',
     dotColor: 'bg-orange-500',
     bgClass: 'bg-orange-50 text-orange-800',
     borderClass: 'border-orange-200/80',
     textClass: 'text-orange-800',
-    desc: '대기 1시간 이상',
+    desc: '30~60분',
   },
-  CLOSED: {
-    status: 'CLOSED',
-    label: '마감',
+  CROWDED: {
+    status: 'CROWDED',
+    label: '혼잡',
     emoji: '🔴',
-    badgeText: '🔴 마감 (현장 마감)',
+    badgeText: '🔴 혼잡 (1시간 이상)',
     dotColor: 'bg-rose-500',
     bgClass: 'bg-rose-50 text-rose-800',
     borderClass: 'border-rose-200/80',
     textClass: 'text-rose-800',
-    desc: '금일 현장 대기 마감',
+    desc: '1시간 이상',
+  },
+  CLOSED: {
+    status: 'CLOSED',
+    label: '현장 마감',
+    emoji: '⛔',
+    badgeText: '⛔ 현장 마감 (금일 마감)',
+    dotColor: 'bg-slate-500',
+    bgClass: 'bg-slate-100 text-slate-700',
+    borderClass: 'border-slate-300/80',
+    textClass: 'text-slate-700',
+    desc: '금일 마감',
   },
 }
 

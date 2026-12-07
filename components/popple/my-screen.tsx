@@ -1513,7 +1513,7 @@ export function MyScreen({
             </button>
 
             {/* 상단 뱃지 & 타이틀 */}
-            <div className="flex items-center gap-1.5 mb-1">
+            <div className="flex items-center justify-center gap-1.5 mb-1 flex-wrap">
               <span
                 className={`text-[10px] font-black px-2 py-0.5 rounded-full text-white ${
                   selectedCouponSpot.category === '식당' ? 'bg-[#F43F5E]' : 'bg-[#1884F7]'
@@ -1523,6 +1523,9 @@ export function MyScreen({
               </span>
               <span className="text-[10px] font-bold text-amber-600 bg-amber-50 border border-amber-200/60 px-2 py-0.5 rounded-full">
                 {selectedCouponSpot.coupon.dday} 남음
+              </span>
+              <span className="text-[10px] font-black text-[#1884F7] bg-sky-50 border border-sky-200/80 px-2 py-0.5 rounded-full">
+                가상 체험용
               </span>
             </div>
 
@@ -1540,7 +1543,7 @@ export function MyScreen({
             </div>
 
             {/* 가상 모바일 바코드 그래픽 */}
-            <div className="my-5 w-full bg-slate-50 rounded-2xl border border-dashed border-slate-300 p-4 flex flex-col items-center">
+            <div className="mt-5 mb-3 w-full bg-slate-50 rounded-2xl border border-dashed border-slate-300 p-4 flex flex-col items-center">
               {/* 바코드 바 (Vertical Stripes) */}
               <div className="h-14 w-full flex items-center justify-center gap-1 sm:gap-1.5 px-2 overflow-hidden select-none">
                 {[3, 1, 4, 2, 5, 1, 3, 2, 4, 1, 3, 5, 2, 1, 4, 2, 3, 1, 5, 2, 4, 1, 3].map((w, i) => (
@@ -1559,11 +1562,16 @@ export function MyScreen({
 
               {/* 유효기간 */}
               <span className="text-[10px] text-slate-400 font-medium mt-1">
-                유효기간: {selectedCouponSpot.coupon.validUntil}
+                유효기간: 상시 체험 가능 (시연용)
               </span>
             </div>
 
-            {/* [직원 확인 및 사용하기] 버튼 */}
+            {/* 시연용 가상 쿠폰 명확화 안내 문구 */}
+            <p className="mb-4 text-[11px] font-semibold text-slate-500 bg-slate-100/80 border border-slate-200/70 rounded-xl px-3 py-2 leading-snug break-keep w-full">
+              ※ 본 바코드는 서비스 기능 시연을 위한 가상 쿠폰이며, 실제 매장에서 사용할 수 없습니다.
+            </p>
+
+            {/* [가상 쿠폰 사용 체험하기] 버튼 */}
             {usedCouponCodes[selectedCouponSpot.coupon.code] ? (
               <button
                 type="button"
@@ -1571,7 +1579,7 @@ export function MyScreen({
                 className="w-full py-3.5 rounded-2xl bg-slate-100 text-slate-400 font-bold text-sm cursor-not-allowed flex items-center justify-center gap-1.5"
               >
                 <Check className="size-4 stroke-[3]" />
-                <span>사용 완료된 쿠폰입니다</span>
+                <span>체험 완료된 가상 쿠폰입니다</span>
               </button>
             ) : (
               <button
@@ -1580,12 +1588,12 @@ export function MyScreen({
                 className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#1884F7] to-sky-500 hover:from-blue-600 hover:to-sky-600 active:scale-[0.98] text-white font-black text-sm shadow-md shadow-sky-500/20 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Ticket className="size-4" />
-                <span>직원 확인 및 사용하기</span>
+                <span>가상 쿠폰 사용 체험하기</span>
               </button>
             )}
 
-            <p className="text-[10.5px] text-slate-400 mt-2.5">
-              주문 또는 결제 시 매장 직원에게 위 바코드를 제시해 주세요.
+            <p className="text-[10.5px] text-slate-400 mt-2.5 break-keep">
+              제휴 매장 현장 제시 인터랙션을 미리 체험해 볼 수 있는 화면입니다.
             </p>
           </div>
         </div>
