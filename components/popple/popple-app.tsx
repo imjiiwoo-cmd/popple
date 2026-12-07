@@ -2,11 +2,18 @@
 
 import { useEffect, useState } from 'react'
 import Image from 'next/image'
-import { Sparkles, X, ShieldCheck, Lock } from 'lucide-react'
+import { Sparkles, X, ShieldCheck, Lock, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { supabase } from '@/lib/supabaseClient'
 import { AdminAuthModal } from './admin-auth-modal'
-import { getAdminKey, subscribeToOpenAdminModal, useAdminMode } from '@/lib/adminClient'
+import { PopupEditorModal } from './popup-editor-modal'
+import {
+  getAdminKey,
+  notifyPopupsUpdated,
+  subscribeToOpenAdminModal,
+  subscribeToOpenCreatePopupModal,
+  useAdminMode,
+} from '@/lib/adminClient'
 import { HomeScreen } from './home-screen'
 import { AppHeader } from './app-header'
 import { AreaSelect } from './area-select'
@@ -117,9 +124,18 @@ export function PoppleApp({
     message: '',
   })
 
-  // 관리자 모드 인증 모달 및 상태 (?admin=true 자동 오픈 + 전역 이벤트 연동)
+  // 관리자 모드 인증 모달 및 전역 새 행사 등록 모달 (?admin=true 자동 오픈 + 전역 이벤트 연동)
   const { isAdmin, lockAdminMode } = useAdminMode()
   const [isAdminModalOpen, setIsAdminModalOpen] = useState(false)
+  const [isGlobalCreateModalOpen, setIsGlobalCreateModalOpen] = useState(false)
+  const [adminToast, setAdminToast] = useState<string | null>(null)
+
+  const showAdminToast = (msg: string) => {
+    setAdminToast(msg)
+    setTimeout(() => {
+      setAdminToast((prev) => (prev === msg ? null : prev))
+    }, 3200)
+  }
 
   useEffect(() => {
     if (typeof window === 'undefined') return
@@ -129,9 +145,20 @@ export function PoppleApp({
       setIsAdminModalOpen(true)
     }
 
-    return subscribeToOpenAdminModal(() => {
+    const unsubAuth = subscribeToOpenAdminModal(() => {
       setIsAdminModalOpen(true)
     })
+    const unsubCreate = subscribeToOpenCreatePopupModal(() => {
+      if (getAdminKey()) {
+        setIsGlobalCreateModalOpen(true)
+      } else {
+        setIsAdminModalOpen(true)
+      }
+    })
+    return () => {
+      unsubAuth()
+      unsubCreate()
+    }
   }, [])
 
   // 이메일 인증(매직링크 등) 완료 리다이렉트 감지 및 토스트 알림 처리
@@ -576,23 +603,40 @@ export function PoppleApp({
 
   return (
     <>
-      {/* 관리자 모드 활성화 상단 상태 표시 바 */}
+      {/* 관리자 모드 활성화 상단 상태 표시 바 (전역 새 행사 등록 버튼 통합) */}
       {isAdmin && (
         <div className="sticky top-0 z-[85] w-full bg-slate-900 text-white border-b border-slate-700/80 px-3 py-1.5">
           <div className="mx-auto max-w-md flex items-center justify-between gap-2 text-[11px] font-bold">
-            <span className="inline-flex items-center gap-1.5 text-emerald-300">
+            <span className="inline-flex items-center gap-1.5 text-emerald-300 truncate">
               <ShieldCheck className="size-3.5 shrink-0" />
-              <span>관리자 모드 ON · 잠금 해제</span>
+              <span className="truncate">관리자 모드 ON · 잠금 해제</span>
             </span>
-            <button
-              type="button"
-              onClick={lockAdminMode}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/10 hover:bg-white/20 text-slate-200 transition-colors cursor-pointer"
-            >
-              <Lock className="size-3" />
-              <span>잠금</span>
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsGlobalCreateModalOpen(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1884F7] hover:bg-[#1070D8] text-white font-bold shadow-xs active:scale-95 transition-all cursor-pointer"
+              >
+                <Plus className="size-3 stroke-[2.8]" />
+                <span>새 행사 등록</span>
+              </button>
+              <button
+                type="button"
+                onClick={lockAdminMode}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-slate-200 transition-colors cursor-pointer"
+              >
+                <Lock className="size-3" />
+                <span>잠금</span>
+              </button>
+            </div>
           </div>
+        </div>
+      )}
+
+      {/* 관리자 작업 완료 토스트 */}
+      {adminToast && (
+        <div className="fixed top-12 left-1/2 -translate-x-1/2 z-[95] rounded-full bg-slate-900/95 text-white px-4 py-2 text-xs font-semibold shadow-xl backdrop-blur-md animate-in fade-in slide-in-from-top-2">
+          {adminToast}
         </div>
       )}
 
@@ -632,6 +676,17 @@ export function PoppleApp({
       <AdminAuthModal
         open={isAdminModalOpen}
         onClose={() => setIsAdminModalOpen(false)}
+      />
+
+      {/* 전역 새 팝업/행사 직접 등록 모달 (관리자 모드 전용) */}
+      <PopupEditorModal
+        open={isGlobalCreateModalOpen}
+        mode="create"
+        onClose={() => setIsGlobalCreateModalOpen(false)}
+        onSaved={(savedPopup) => {
+          notifyPopupsUpdated(savedPopup)
+          showAdminToast('새 행사가 등록되어 목록 최상단에 반영되었어요! ✨')
+        }}
       />
     </>
   )

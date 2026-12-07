@@ -23,7 +23,13 @@ import {
   Trash2,
 } from 'lucide-react'
 import { type PoppleEvent, sortPopupsVisualFirst } from '@/lib/events'
-import { clearAdminKey, getAdminKey, useAdminMode } from '@/lib/adminClient'
+import {
+  clearAdminKey,
+  getAdminKey,
+  notifyPopupsUpdated,
+  subscribeToPopupsUpdated,
+  useAdminMode,
+} from '@/lib/adminClient'
 import { EventImage } from './event-image'
 import { PopupEditorModal } from './popup-editor-modal'
 
@@ -131,6 +137,16 @@ export function PopupsScreen({
     return () => {
       isMounted = false
     }
+  }, [])
+
+  // 전역 관리자 바 등에서 새 팝업이 등록되면 즉시 목록 최상단에 반영
+  useEffect(() => {
+    return subscribeToPopupsUpdated((savedPopup) => {
+      if (savedPopup) {
+        setPopups((prev) => [savedPopup, ...prev.filter((p) => p.id !== savedPopup.id)])
+      }
+      refreshPopups()
+    })
   }, [])
 
   // 2. 북마크 상태 로드
@@ -574,6 +590,7 @@ export function PopupsScreen({
         onSaved={(savedPopup) => {
           setPopups((prev) => [savedPopup, ...prev.filter((p) => p.id !== savedPopup.id)])
           setSelectedRegion('전체')
+          notifyPopupsUpdated(savedPopup)
           showToast('새 팝업스토어가 등록되어 최상단에 반영되었어요! ✨')
           refreshPopups()
         }}

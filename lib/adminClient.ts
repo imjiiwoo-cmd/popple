@@ -1,10 +1,13 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import type { PoppleEvent } from '@/lib/events'
 
 export const ADMIN_STORAGE_KEY = 'popple_admin_key'
 const ADMIN_CHANGE_EVENT = 'popple-admin-mode-change'
 const ADMIN_OPEN_MODAL_EVENT = 'popple-admin-open-modal'
+const ADMIN_OPEN_CREATE_POPUP_EVENT = 'popple-admin-open-create-popup'
+const POPUPS_UPDATED_EVENT = 'popple-popups-updated'
 
 export function getAdminKey(): string {
   if (typeof window === 'undefined') return ''
@@ -44,6 +47,37 @@ export function subscribeToOpenAdminModal(handler: () => void): () => void {
   if (typeof window === 'undefined') return () => {}
   window.addEventListener(ADMIN_OPEN_MODAL_EVENT, handler)
   return () => window.removeEventListener(ADMIN_OPEN_MODAL_EVENT, handler)
+}
+
+export function requestOpenCreatePopupModal(): void {
+  if (typeof window === 'undefined') return
+  window.dispatchEvent(new Event(ADMIN_OPEN_CREATE_POPUP_EVENT))
+}
+
+export function subscribeToOpenCreatePopupModal(handler: () => void): () => void {
+  if (typeof window === 'undefined') return () => {}
+  window.addEventListener(ADMIN_OPEN_CREATE_POPUP_EVENT, handler)
+  return () => window.removeEventListener(ADMIN_OPEN_CREATE_POPUP_EVENT, handler)
+}
+
+export function notifyPopupsUpdated(savedPopup?: PoppleEvent): void {
+  if (typeof window === 'undefined') return
+  window.dispatchEvent(
+    new CustomEvent<PoppleEvent | undefined>(POPUPS_UPDATED_EVENT, {
+      detail: savedPopup,
+    }),
+  )
+}
+
+export function subscribeToPopupsUpdated(
+  handler: (savedPopup?: PoppleEvent) => void,
+): () => void {
+  if (typeof window === 'undefined') return () => {}
+  const listener = (e: Event) => {
+    handler((e as CustomEvent<PoppleEvent | undefined>).detail)
+  }
+  window.addEventListener(POPUPS_UPDATED_EVENT, listener)
+  return () => window.removeEventListener(POPUPS_UPDATED_EVENT, listener)
 }
 
 /**

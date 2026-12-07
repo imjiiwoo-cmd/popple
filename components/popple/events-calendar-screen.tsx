@@ -15,6 +15,7 @@ import {
   User,
   Check,
   ImageIcon,
+  Plus,
 } from 'lucide-react'
 import {
   type PoppleEvent,
@@ -28,6 +29,11 @@ import { PRESET_FESTIVALS, PRESET_POPUPS } from '@/lib/constants/events'
 import type { CalendarFestival } from '@/app/api/festivals/route'
 import { cn } from '@/lib/utils'
 import { EventImage } from './event-image'
+import {
+  requestOpenCreatePopupModal,
+  subscribeToPopupsUpdated,
+  useAdminMode,
+} from '@/lib/adminClient'
 
 interface EventsCalendarScreenProps {
   onOpenHome: () => void
@@ -249,8 +255,21 @@ export function EventsCalendarScreen({
   const weekCacheRef = useRef<Map<string, { festivals: CalendarFestival[]; popups: PoppleEvent[] }>>(new Map())
   const activeAbortRef = useRef<AbortController | null>(null)
 
-  // 5. 플로팅 최상단 스크롤 버튼 표시 상태
+  // 5. 플로팅 최상단 스크롤 버튼 표시 상태 및 관리자 모드
   const [showScrollTop, setShowScrollTop] = useState(false)
+  const { isAdmin } = useAdminMode()
+  const [refreshTick, setRefreshTick] = useState(0)
+
+  // 관리자 모드에서 새 팝업이 등록/수정되면 캐시를 비우고 즉시 목록 최상단에 반영
+  useEffect(() => {
+    return subscribeToPopupsUpdated((savedPopup) => {
+      weekCacheRef.current.clear()
+      if (savedPopup) {
+        setPopups((prev) => [savedPopup, ...prev.filter((p) => p.id !== savedPopup.id)])
+      }
+      setRefreshTick((t) => t + 1)
+    })
+  }, [])
 
   const monthDropdownRef = useRef<HTMLDivElement>(null)
   const regionDropdownRef = useRef<HTMLDivElement>(null)
@@ -412,7 +431,7 @@ export function EventsCalendarScreen({
       clearTimeout(prefetchTimer)
       controller.abort()
     }
-  }, [currentMonday])
+  }, [currentMonday, refreshTick])
 
   // 로컬스토리지에서 북마크 불러오기
   useEffect(() => {
@@ -589,7 +608,6 @@ export function EventsCalendarScreen({
       const fEvents = getFilteredFestivalsOnDate(d)
       const pEvents = selectedEventType === '전체 행사' ? getFilteredPopupsOnDate(d) : []
       const events: (CalendarFestival | PoppleEvent)[] = [
-        ...fEvents,
         ...pEvents.map((p) => {
           const range = parseEventDateRange(p.date, p.startDate, p.endDate)
           return {
@@ -599,7 +617,12 @@ export function EventsCalendarScreen({
             category: '팝업스토어',
           }
         }),
-      ]
+        ...fEvents,
+      ].sort((a, b) => {
+        const curatedA = a.isCurated ? 1 : 0
+        const curatedB = b.isCurated ? 1 : 0
+        return curatedB - curatedA
+      })
       return {
         date: d,
         dateKey: toDateString(d),
@@ -664,9 +687,9 @@ export function EventsCalendarScreen({
 
   return (
     <div className="relative flex flex-col min-h-dvh bg-[#F8FAFC] text-slate-900 pb-28">
-      {/* 1. 상단 월 선택 드롭다운 영역 (좌측 정렬) */}
+      {/* 1. 상단 월 선택 드롭다운 영역 (좌측 정렬, 관리자 모드 시 우측에 팝업 등록 버튼 표시) */}
       <header className="pt-5 sm:pt-6 pb-3 pl-4 pr-5">
-        <div className="mx-auto max-w-md flex items-center justify-start">
+        <div className="mx-auto max-w-md flex items-center justify-between gap-2">
           {/* 상단 좌측 월 선택 드롭다운 버튼 (예: [📅 11월 ∨]) */}
           <div className="relative shrink-0" ref={monthDropdownRef}>
             <button
@@ -704,6 +727,17 @@ export function EventsCalendarScreen({
               </div>
             )}
           </div>
+
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={requestOpenCreatePopupModal}
+              className="inline-flex items-center gap-1 px-3 py-2 rounded-2xl bg-[#1884F7] hover:bg-[#1070D8] text-white text-xs font-bold shadow-xs active:scale-95 transition-all cursor-pointer shrink-0"
+            >
+              <Plus className="size-3.5 stroke-[2.5]" />
+              <span>팝업 등록</span>
+            </button>
+          )}
         </div>
       </header>
 
