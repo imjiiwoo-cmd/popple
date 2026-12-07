@@ -17,6 +17,7 @@ import {
   CheckCircle2,
 } from 'lucide-react'
 import { type PoppleEvent, parseEventDateRange } from '@/lib/events'
+import { clearAdminKey, getAdminKey, requestOpenAdminModal } from '@/lib/adminClient'
 
 const REGION_OPTIONS = ['성수', '더현대', '홍대', '강남', '잠실', '기타'] as const
 
@@ -216,10 +217,19 @@ export function PopupEditorModal({
     setErrorMsg(null)
 
     try {
+      const adminKey = getAdminKey()
+      if (!adminKey) {
+        requestOpenAdminModal()
+        throw new Error('관리자 인증이 필요합니다. 비밀번호를 먼저 입력해주세요.')
+      }
+
       const method = mode === 'edit' ? 'PATCH' : 'POST'
       const res = await fetch('/api/popups', {
         method,
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-password': adminKey,
+        },
         body: JSON.stringify({
           id: mode === 'edit' ? initialEvent?.id : undefined,
           title: title.trim(),
@@ -237,6 +247,11 @@ export function PopupEditorModal({
       })
 
       const data = await res.json().catch(() => ({}))
+      if (res.status === 401) {
+        clearAdminKey()
+        requestOpenAdminModal()
+        throw new Error(data.error || '관리자 인증이 만료되었거나 올바르지 않습니다.')
+      }
       if (!res.ok || !data.success || !data.popup) {
         throw new Error(data.error || '저장에 실패했습니다. 잠시 후 다시 시도해주세요.')
       }

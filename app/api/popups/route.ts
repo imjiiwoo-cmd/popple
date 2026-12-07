@@ -1,12 +1,24 @@
 import { isEventOperatingInRange } from '@/lib/events'
+import { verifyAdminRequest } from '@/lib/adminAuth'
 import {
   type CuratedPopupInput,
+  deletePopupFromSupabase,
   fetchPopupsFromSupabase,
   saveCuratedPopupToSupabase,
 } from '@/lib/popups'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
+
+function unauthorizedAdminResponse() {
+  return Response.json(
+    {
+      success: false,
+      error: '관리자 인증이 필요합니다. (401 Unauthorized)',
+    },
+    { status: 401 },
+  )
+}
 
 /**
  * GET /api/popups
@@ -46,10 +58,14 @@ export async function GET(request: Request) {
 }
 
 /**
- * POST /api/popups
- * 사용자가 직접 등록한 팝업스토어를 Supabase public.popups에 is_curated = true로 저장
+ * POST /api/popups (관리자 전용)
+ * x-admin-password 헤더 검증 후 Supabase public.popups에 is_curated = true로 신규 등록
  */
 export async function POST(request: Request) {
+  if (!verifyAdminRequest(request)) {
+    return unauthorizedAdminResponse()
+  }
+
   try {
     const body = (await request.json().catch(() => null)) as Partial<CuratedPopupInput> | null
     if (!body || !body.title?.trim()) {
@@ -103,11 +119,11 @@ export async function POST(request: Request) {
   }
 }
 
-/**
- * PATCH /api/popups
- * 기존 팝업/행사의 내용을 수정해 Supabase public.popups에 is_curated = true로 저장
- */
-export async function PATCH(request: Request) {
+async function handleUpdatePopup(request: Request) {
+  if (!verifyAdminRequest(request)) {
+    return unauthorizedAdminResponse()
+  }
+
   try {
     const body = (await request.json().catch(() => null)) as Partial<CuratedPopupInput> | null
     if (!body || !body.title?.trim()) {
@@ -148,7 +164,63 @@ export async function PATCH(request: Request) {
     })
   } catch (err) {
     const message = err instanceof Error ? err.message : '팝업 수정 중 오류가 발생했습니다.'
-    console.error('[popple-popups] PATCH error:', message)
+    console.error('[popple-popups] PATCH/PUT error:', message)
+    return Response.json(
+      {
+        success: false,
+        error: message,
+      },
+      { status: 500 },
+    )
+  }
+}
+
+/**
+ * PATCH / PUT /api/popups (관리자 전용)
+ * x-admin-password 헤더 검증 후 기존 팝업/행사 내용 수정
+ */
+export async function PATCH(request: Request) {
+  return handleUpdatePopup(request)
+}
+
+export async function PUT(request: Request) {
+  return handleUpdatePopup(request)
+}
+
+/**
+ * DELETE /api/popups (관리자 전용)
+ * x-admin-password 헤더 검증 후 지정된 ID 팝업 삭제 (?id=... 또는 JSON body { id })
+ */
+export async function DELETE(request: Request) {
+  if (!verifyAdminRequest(request)) {
+    return unauthorizedAdminResponse()
+  }
+
+  try {
+    const { searchParams } = new URL(request.url)
+    let targetId = (searchParams.get('id') || '').trim()
+
+    if (!targetId) {
+      const body = (await request.json().catch(() => null)) as { id?: string } | null
+      targetId = String(body?.id || '').trim()
+    }
+
+    if (!targetId) {
+      return Response.json(
+        { success: false, error: '삭제할 팝업 ID가 필요합니다.' },
+        { status: 400 },
+      )
+    }
+
+    const { deleted } = await deletePopupFromSupabase(targetId)
+    return Response.json({
+      success: true,
+      deleted,
+      deletedId: targetId,
+    })
+  } catch (err) {
+    const message = err instanceof Error ? err.message : '팝업 삭제 중 오류가 발생했습니다.'
+    console.error('[popple-popups] DELETE error:', message)
     return Response.json(
       {
         success: false,

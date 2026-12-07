@@ -2,9 +2,11 @@
 
 import { useEffect, useState } from 'react'
 import Image from 'next/image'
-import { Sparkles, X } from 'lucide-react'
+import { Sparkles, X, ShieldCheck, Lock } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { supabase } from '@/lib/supabaseClient'
+import { AdminAuthModal } from './admin-auth-modal'
+import { getAdminKey, subscribeToOpenAdminModal, useAdminMode } from '@/lib/adminClient'
 import { HomeScreen } from './home-screen'
 import { AppHeader } from './app-header'
 import { AreaSelect } from './area-select'
@@ -114,6 +116,23 @@ export function PoppleApp({
     show: false,
     message: '',
   })
+
+  // 관리자 모드 인증 모달 및 상태 (?admin=true 자동 오픈 + 전역 이벤트 연동)
+  const { isAdmin, lockAdminMode } = useAdminMode()
+  const [isAdminModalOpen, setIsAdminModalOpen] = useState(false)
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const params = new URLSearchParams(window.location.search)
+    const adminParam = (params.get('admin') || '').toLowerCase()
+    if ((adminParam === 'true' || adminParam === '1') && !getAdminKey()) {
+      setIsAdminModalOpen(true)
+    }
+
+    return subscribeToOpenAdminModal(() => {
+      setIsAdminModalOpen(true)
+    })
+  }, [])
 
   // 이메일 인증(매직링크 등) 완료 리다이렉트 감지 및 토스트 알림 처리
   useEffect(() => {
@@ -557,6 +576,26 @@ export function PoppleApp({
 
   return (
     <>
+      {/* 관리자 모드 활성화 상단 상태 표시 바 */}
+      {isAdmin && (
+        <div className="sticky top-0 z-[85] w-full bg-slate-900 text-white border-b border-slate-700/80 px-3 py-1.5">
+          <div className="mx-auto max-w-md flex items-center justify-between gap-2 text-[11px] font-bold">
+            <span className="inline-flex items-center gap-1.5 text-emerald-300">
+              <ShieldCheck className="size-3.5 shrink-0" />
+              <span>관리자 모드 ON · 잠금 해제</span>
+            </span>
+            <button
+              type="button"
+              onClick={lockAdminMode}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/10 hover:bg-white/20 text-slate-200 transition-colors cursor-pointer"
+            >
+              <Lock className="size-3" />
+              <span>잠금</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* 이메일 로그인 / 매직링크 인증 완료 피드백 Toast UI (요건 2) */}
       {loginToast.show && (
         <aside
@@ -588,6 +627,12 @@ export function PoppleApp({
         </aside>
       )}
       {content}
+
+      {/* 전역 관리자 비밀번호 인증 모달 */}
+      <AdminAuthModal
+        open={isAdminModalOpen}
+        onClose={() => setIsAdminModalOpen(false)}
+      />
     </>
   )
 }

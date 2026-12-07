@@ -20,8 +20,10 @@ import {
   ImageIcon,
   Plus,
   Sparkles,
+  Trash2,
 } from 'lucide-react'
 import { type PoppleEvent, sortPopupsVisualFirst } from '@/lib/events'
+import { clearAdminKey, getAdminKey, useAdminMode } from '@/lib/adminClient'
 import { EventImage } from './event-image'
 import { PopupEditorModal } from './popup-editor-modal'
 
@@ -52,8 +54,40 @@ export function PopupsScreen({
   const [bookmarkedMap, setBookmarkedMap] = useState<Record<string, boolean>>({})
   const [imageFailedMap, setImageFailedMap] = useState<Record<string, boolean>>({})
   const [showScrollTop, setShowScrollTop] = useState(false)
+  const { isAdmin, openAdminModal, lockAdminMode } = useAdminMode()
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false)
+  const [deletingId, setDeletingId] = useState<string | null>(null)
   const [toastMessage, setToastMessage] = useState<string | null>(null)
+
+  const handleDeletePopup = async (ev: PoppleEvent, e: React.MouseEvent) => {
+    e.stopPropagation()
+    if (!isAdmin) return
+    if (!window.confirm(`"${ev.title}" 팝업을 정말 삭제하시겠습니까?`)) return
+
+    setDeletingId(ev.id)
+    try {
+      const res = await fetch(`/api/popups?id=${encodeURIComponent(ev.id)}`, {
+        method: 'DELETE',
+        headers: { 'x-admin-password': getAdminKey() },
+      })
+      const data = await res.json().catch(() => ({}))
+      if (res.status === 401) {
+        clearAdminKey()
+        openAdminModal()
+        showToast('관리자 인증이 만료되었습니다. 다시 로그인해주세요.')
+        return
+      }
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || '삭제 중 오류가 발생했습니다.')
+      }
+      setPopups((prev) => prev.filter((p) => p.id !== ev.id))
+      showToast('팝업스토어가 삭제되었습니다.')
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '삭제에 실패했습니다.')
+    } finally {
+      setDeletingId(null)
+    }
+  }
 
   const showToast = (msg: string) => {
     setToastMessage(msg)
@@ -229,14 +263,16 @@ export function PopupsScreen({
                 POPUP STORE · 실시간 트렌드
               </span>
 
-              <button
-                type="button"
-                onClick={() => setIsCreateModalOpen(true)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-[#1884F7] hover:bg-[#1070D8] text-white text-xs font-bold shadow-xs active:scale-95 transition-all cursor-pointer shrink-0"
-              >
-                <Plus className="size-3.5 stroke-[2.5]" />
-                <span>팝업 등록</span>
-              </button>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setIsCreateModalOpen(true)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-[#1884F7] hover:bg-[#1070D8] text-white text-xs font-bold shadow-xs active:scale-95 transition-all cursor-pointer shrink-0"
+                >
+                  <Plus className="size-3.5 stroke-[2.5]" />
+                  <span>팝업 등록</span>
+                </button>
+              )}
             </div>
             <h1 className="text-[23px] font-black text-slate-900 tracking-tight mt-1.5">
               지금 가장 핫한 팝업스토어 🔥
@@ -391,7 +427,7 @@ export function PopupsScreen({
                         </div>
                       </div>
 
-                      {/* 하단: '상세 안내 >' 및 원문/예약 링크 버튼 */}
+                      {/* 하단: '상세 안내 >', 원문/예약 링크 및 (관리자 전용) 삭제 버튼 */}
                       <div className="flex items-center gap-1.5 mt-2.5">
                         <button
                           type="button"
@@ -418,6 +454,19 @@ export function PopupsScreen({
                             <span>예약/원문</span>
                           </a>
                         )}
+
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            disabled={deletingId === ev.id}
+                            onClick={(e) => handleDeletePopup(ev, e)}
+                            aria-label="팝업 삭제"
+                            title="팝업 삭제"
+                            className="bg-rose-50 hover:bg-rose-100 active:scale-[0.95] text-rose-500 rounded-xl p-2 flex items-center justify-center transition-colors shrink-0 cursor-pointer disabled:opacity-50"
+                          >
+                            <Trash2 className="size-3.5" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   </article>
@@ -425,6 +474,17 @@ export function PopupsScreen({
               })}
             </div>
           )}
+
+          {/* 최하단 푸터 영역: 눈에 띄지 않는 작은 관리자 모드 진입 링크 */}
+          <footer className="mt-10 pt-4 pb-2 flex items-center justify-center">
+            <button
+              type="button"
+              onClick={isAdmin ? lockAdminMode : openAdminModal}
+              className="text-[11px] text-slate-400/80 hover:text-slate-600 transition-colors cursor-pointer"
+            >
+              {isAdmin ? '관리자 모드 잠금' : '관리자 모드'}
+            </button>
+          </footer>
         </div>
       </main>
 

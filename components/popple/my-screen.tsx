@@ -60,6 +60,7 @@ import {
   type NearbySpot,
 } from '@/lib/constants/nearby-spots'
 import { PRESET_FESTIVALS, PRESET_POPUPS } from '@/lib/constants/events'
+import { useAdminMode } from '@/lib/adminClient'
 
 interface MyScreenProps {
   onOpenHome: () => void
@@ -81,6 +82,7 @@ export function MyScreen({
   onOpenCoupons,
 }: MyScreenProps) {
   // 0. Supabase 인증 및 세션 상태
+  const { isAdmin, openAdminModal, lockAdminMode } = useAdminMode()
   const [currentUser, setCurrentUser] = useState<SupabaseUser | null>(null)
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false)
   const [authModalTab, setAuthModalTab] = useState<'login' | 'signup'>('login')
@@ -877,6 +879,17 @@ export function MyScreen({
             </div>
           </button>
         </section>
+
+        {/* 최하단 푸터 영역: 눈에 띄지 않는 작은 관리자 모드 진입 링크 */}
+        <footer className="pt-4 pb-2 flex items-center justify-center">
+          <button
+            type="button"
+            onClick={isAdmin ? lockAdminMode : openAdminModal}
+            className="text-[11px] text-slate-400/80 hover:text-slate-600 transition-colors cursor-pointer"
+          >
+            {isAdmin ? '관리자 모드 잠금' : '관리자 모드'}
+          </button>
+        </footer>
       </main>
 
       {/* [1-1. 프로필 이미지 변경 모달 (내 사진 직접 등록 + 기본 캐릭터 5종)] */}

@@ -25,8 +25,10 @@ import {
   Ticket,
   Pencil,
   FileText,
+  Trash2,
 } from 'lucide-react'
 import { PopupEditorModal } from './popup-editor-modal'
+import { clearAdminKey, getAdminKey, useAdminMode } from '@/lib/adminClient'
 import {
   type PoppleEvent,
   type WaitingStatus,
@@ -55,8 +57,10 @@ interface EventDetailProps {
 
 export function EventDetail({ event, onBack, onEventUpdated }: EventDetailProps) {
   const containerRef = useRef<HTMLDivElement>(null)
+  const { isAdmin, openAdminModal } = useAdminMode()
   const [currentEvent, setCurrentEvent] = useState<PoppleEvent>(event)
   const [isEditModalOpen, setIsEditModalOpen] = useState(false)
+  const [isDeleting, setIsDeleting] = useState(false)
   const [imageFailed, setImageFailed] = useState(false)
   const [isBookmarked, setIsBookmarked] = useState(false)
   const [toastMessage, setToastMessage] = useState<string | null>(null)
@@ -64,6 +68,35 @@ export function EventDetail({ event, onBack, onEventUpdated }: EventDetailProps)
   useEffect(() => {
     setCurrentEvent(event)
   }, [event])
+
+  const handleDeleteCurrentEvent = async () => {
+    if (!isAdmin || isDeleting) return
+    if (!window.confirm(`"${currentEvent.title}" 행사를 정말 삭제하시겠습니까?`)) return
+
+    setIsDeleting(true)
+    try {
+      const res = await fetch(`/api/popups?id=${encodeURIComponent(currentEvent.id)}`, {
+        method: 'DELETE',
+        headers: { 'x-admin-password': getAdminKey() },
+      })
+      const data = await res.json().catch(() => ({}))
+      if (res.status === 401) {
+        clearAdminKey()
+        openAdminModal()
+        showToast('관리자 인증이 만료되었습니다. 다시 로그인해주세요.')
+        return
+      }
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || '삭제 중 오류가 발생했습니다.')
+      }
+      showToast('행사가 삭제되었습니다.')
+      onBack()
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '삭제에 실패했습니다.')
+    } finally {
+      setIsDeleting(false)
+    }
+  }
 
   // 상세정보 화면 열릴 때 스크롤 항상 최상단(top: 0)으로 초기화
   useEffect(() => {
@@ -429,15 +462,30 @@ export function EventDetail({ event, onBack, onEventUpdated }: EventDetailProps)
         <h1 className="text-base font-bold text-slate-900 tracking-tight">행사 상세</h1>
 
         <div className="flex items-center gap-1 -mr-1">
-          <button
-            type="button"
-            onClick={() => setIsEditModalOpen(true)}
-            aria-label="행사 내용 수정"
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-[#E8F3FF] text-slate-700 hover:text-[#1884F7] text-xs font-bold transition-colors active:scale-95 cursor-pointer"
-          >
-            <Pencil className="size-3.5" />
-            <span>내용 수정</span>
-          </button>
+          {isAdmin && (
+            <>
+              <button
+                type="button"
+                onClick={() => setIsEditModalOpen(true)}
+                aria-label="행사 내용 수정"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-[#E8F3FF] text-slate-700 hover:text-[#1884F7] text-xs font-bold transition-colors active:scale-95 cursor-pointer"
+              >
+                <Pencil className="size-3.5" />
+                <span>내용 수정</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={handleDeleteCurrentEvent}
+                aria-label="행사 삭제"
+                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-500 text-xs font-bold transition-colors active:scale-95 cursor-pointer disabled:opacity-50"
+              >
+                <Trash2 className="size-3.5" />
+                <span>삭제</span>
+              </button>
+            </>
+          )}
 
           <button
             type="button"

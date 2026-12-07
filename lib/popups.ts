@@ -941,6 +941,35 @@ export async function saveCuratedPopupToSupabase(
 }
 
 /**
+ * Supabase public.popups에서 지정된 ID의 팝업스토어 행 삭제 (관리자 전용)
+ */
+export async function deletePopupFromSupabase(id: string): Promise<{ deleted: boolean }> {
+  const cleanId = id.trim()
+  if (!cleanId) {
+    throw new Error('삭제할 팝업 ID가 필요합니다.')
+  }
+
+  const supabase = getSupabaseServerClient()
+  const { data, error } = await supabase
+    .from('popups')
+    .delete()
+    .eq('id', cleanId)
+    .select('id')
+
+  if (error) {
+    // 프리셋/외부 ID처럼 UUID 형식이 아닌 경우 안전하게 false 반환
+    if (error.code === '22P02' || error.message.toLowerCase().includes('invalid input syntax')) {
+      return { deleted: false }
+    }
+    throw new Error(error.message)
+  }
+
+  return {
+    deleted: Array.isArray(data) && data.length > 0,
+  }
+}
+
+/**
  * AI 추천(/api/recommend) 등 서버 내부 모듈용 팝업 목록 조회
  */
 export async function getCuratedPopups(regionParam?: string): Promise<PopupItem[]> {
