@@ -1,7 +1,8 @@
-export type WaitingStatus = 'SMOOTH' | 'NORMAL' | 'SLIGHTLY_CROWDED' | 'CROWDED' | 'CLOSED'
+export type WaitingStatus = 'SMOOTH' | 'NORMAL' | 'MODERATE' | 'CROWDED' | 'CLOSED'
 
 export interface WaitingStatusConfig {
   status: WaitingStatus
+  score: number
   label: string
   emoji: string
   badgeText: string
@@ -15,17 +16,19 @@ export interface WaitingStatusConfig {
 export const WAITING_STATUS_CONFIG: Record<WaitingStatus, WaitingStatusConfig> = {
   SMOOTH: {
     status: 'SMOOTH',
+    score: 1,
     label: '원활',
     emoji: '🟢',
-    badgeText: '🟢 원활 (10분 미만)',
+    badgeText: '🟢 원활 (대기 없음)',
     dotColor: 'bg-emerald-500',
     bgClass: 'bg-emerald-50 text-emerald-700',
     borderClass: 'border-emerald-200/80',
     textClass: 'text-emerald-700',
-    desc: '10분 미만',
+    desc: '대기 없음 · 10분 미만',
   },
   NORMAL: {
     status: 'NORMAL',
+    score: 2,
     label: '보통',
     emoji: '🟡',
     badgeText: '🟡 보통 (10~30분)',
@@ -35,8 +38,9 @@ export const WAITING_STATUS_CONFIG: Record<WaitingStatus, WaitingStatusConfig> =
     textClass: 'text-amber-800',
     desc: '10~30분',
   },
-  SLIGHTLY_CROWDED: {
-    status: 'SLIGHTLY_CROWDED',
+  MODERATE: {
+    status: 'MODERATE',
+    score: 3,
     label: '약간 혼잡',
     emoji: '🟠',
     badgeText: '🟠 약간 혼잡 (30~60분)',
@@ -48,6 +52,7 @@ export const WAITING_STATUS_CONFIG: Record<WaitingStatus, WaitingStatusConfig> =
   },
   CROWDED: {
     status: 'CROWDED',
+    score: 4,
     label: '혼잡',
     emoji: '🔴',
     badgeText: '🔴 혼잡 (1시간 이상)',
@@ -59,6 +64,7 @@ export const WAITING_STATUS_CONFIG: Record<WaitingStatus, WaitingStatusConfig> =
   },
   CLOSED: {
     status: 'CLOSED',
+    score: 5,
     label: '현장 마감',
     emoji: '⛔',
     badgeText: '⛔ 현장 마감 (금일 마감)',
@@ -68,6 +74,95 @@ export const WAITING_STATUS_CONFIG: Record<WaitingStatus, WaitingStatusConfig> =
     textClass: 'text-slate-700',
     desc: '금일 마감',
   },
+}
+
+/**
+ * 레거시/외부 상태 문자열을 유효한 WaitingStatus로 정규화
+ */
+export function normalizeWaitingStatus(raw?: string | null): WaitingStatus | null {
+  if (!raw) return null
+  const upper = raw.trim().toUpperCase()
+  if (upper === 'SLIGHTLY_CROWDED') return 'MODERATE'
+  if (
+    upper === 'SMOOTH' ||
+    upper === 'NORMAL' ||
+    upper === 'MODERATE' ||
+    upper === 'CROWDED' ||
+    upper === 'CLOSED'
+  ) {
+    return upper
+  }
+  return null
+}
+
+export interface WaitingReportSample {
+  status?: string | null
+  score?: number | null
+}
+
+/**
+ * 최근 30분 제보 내역 기반 실시간 평균 대기 상태 계산
+ * - 최근 30분 내 제보가 0건이면 status: null 반환 (기본값 유지)
+ * - 최근 30분 내 'CLOSED' 제보가 과반수(초과)이거나 평균 점수 >= 4.5 -> 'CLOSED'
+ * - avgScore < 1.5 -> 'SMOOTH'
+ * - 1.5 <= avgScore < 2.5 -> 'NORMAL'
+ * - 2.5 <= avgScore < 3.5 -> 'MODERATE'
+ * - 3.5 <= avgScore < 4.5 -> 'CROWDED'
+ */
+export function computeWaitingAverage(reports: WaitingReportSample[]): {
+  status: WaitingStatus | null
+  reportCount: number
+  avgScore: number | null
+} {
+  if (!Array.isArray(reports) || reports.length === 0) {
+    return { status: null, reportCount: 0, avgScore: null }
+  }
+
+  let totalScore = 0
+  let validCount = 0
+  let closedCount = 0
+
+  for (const r of reports) {
+    const normStatus = normalizeWaitingStatus(r.status)
+    const numericScore =
+      typeof r.score === 'number' && Number.isFinite(r.score) && r.score >= 1 && r.score <= 5
+        ? r.score
+        : normStatus
+          ? WAITING_STATUS_CONFIG[normStatus].score
+          : null
+
+    if (numericScore === null) continue
+    totalScore += numericScore
+    validCount += 1
+    if (normStatus === 'CLOSED' || numericScore >= 5) {
+      closedCount += 1
+    }
+  }
+
+  if (validCount === 0) {
+    return { status: null, reportCount: 0, avgScore: null }
+  }
+
+  const avgScore = Number((totalScore / validCount).toFixed(2))
+
+  let status: WaitingStatus
+  if (closedCount > validCount / 2 || avgScore >= 4.5) {
+    status = 'CLOSED'
+  } else if (avgScore < 1.5) {
+    status = 'SMOOTH'
+  } else if (avgScore < 2.5) {
+    status = 'NORMAL'
+  } else if (avgScore < 3.5) {
+    status = 'MODERATE'
+  } else {
+    status = 'CROWDED'
+  }
+
+  return {
+    status,
+    reportCount: validCount,
+    avgScore,
+  }
 }
 
 export function getDefaultWaitingStatus(event?: { title?: string; category?: string; waitingStatus?: WaitingStatus }): WaitingStatus {

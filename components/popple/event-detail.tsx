@@ -33,7 +33,9 @@ import {
   type PoppleEvent,
   type WaitingStatus,
   WAITING_STATUS_CONFIG,
+  computeWaitingAverage,
   getDefaultWaitingStatus,
+  normalizeWaitingStatus,
 } from '@/lib/events'
 import { getUserProfile } from '@/lib/mypage'
 import { supabase } from '@/lib/supabaseClient'
@@ -136,14 +138,83 @@ export function EventDetail({ event, onBack, onEventUpdated }: EventDetailProps)
   const [selectedCouponSpot, setSelectedCouponSpot] = useState<NearbySpot | null>(null)
   const [usedCouponCodes, setUsedCouponCodes] = useState<Record<string, boolean>>({})
 
-  // 실시간 현장 대기시간 상태 ("SMOOTH" | "NORMAL" | "CROWDED" | "CLOSED")
-  const [waitingStatus, setWaitingStatus] = useState<WaitingStatus>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem(`popple_waiting_status_${event.id}`) as WaitingStatus | null
-      if (saved && WAITING_STATUS_CONFIG[saved]) return saved
+  // 실시간 현장 대기시간 상태 (최근 30분 Supabase waiting_reports 평균값 기반)
+  const defaultWaitingStatus = useMemo<WaitingStatus>(
+    () =>
+      normalizeWaitingStatus(currentEvent.waitingStatus) ||
+      getDefaultWaitingStatus(currentEvent),
+    [currentEvent],
+  )
+  const [waitingStatus, setWaitingStatus] = useState<WaitingStatus>(defaultWaitingStatus)
+  const [recentReportCount, setRecentReportCount] = useState<number>(0)
+  const [isSubmittingWaiting, setIsSubmittingWaiting] = useState(false)
+
+  // 로컬 보조용 최근 30분 제보 집계 (waiting_reports 테이블 미생성 환경 폴백)
+  const getLocalRecentWaitingSummary = (eventId: string) => {
+    if (typeof window === 'undefined') {
+      return { status: null as WaitingStatus | null, reportCount: 0 }
     }
-    return event.waitingStatus || getDefaultWaitingStatus(event)
-  })
+    try {
+      const raw = localStorage.getItem(`popple_waiting_reports_${eventId}`)
+      const parsed = raw ? (JSON.parse(raw) as Array<{ status: string; score: number; createdAt: number }>) : []
+      const cutoff = Date.now() - 30 * 60 * 1000
+      const recent = Array.isArray(parsed)
+        ? parsed.filter((r) => typeof r?.createdAt === 'number' && r.createdAt >= cutoff)
+        : []
+      localStorage.setItem(`popple_waiting_reports_${eventId}`, JSON.stringify(recent))
+      const avg = computeWaitingAverage(recent)
+      return { status: avg.status, reportCount: avg.reportCount }
+    } catch {
+      return { status: null as WaitingStatus | null, reportCount: 0 }
+    }
+  }
+
+  // 행사 상세 조회 시 Supabase waiting_reports 최근 30분 평균값 로드
+  useEffect(() => {
+    let active = true
+    setWaitingStatus(defaultWaitingStatus)
+    setRecentReportCount(0)
+
+    fetch(`/api/waiting?eventId=${encodeURIComponent(currentEvent.id)}`, {
+      cache: 'no-store',
+    })
+      .then((res) => res.json())
+      .then((data) => {
+        if (!active) return
+        if (data && !data.fallback) {
+          const count = Number(data.reportCount) || 0
+          const avgStatus = normalizeWaitingStatus(data.status)
+          if (count > 0 && avgStatus) {
+            setWaitingStatus(avgStatus)
+            setRecentReportCount(count)
+          } else {
+            // 최근 30분 제보가 0건이면 기존 행사 기본값 유지
+            setWaitingStatus(defaultWaitingStatus)
+            setRecentReportCount(0)
+          }
+          return
+        }
+
+        // Supabase 테이블 미생성 시 로컬 최근 30분 집계 폴백
+        const localSummary = getLocalRecentWaitingSummary(currentEvent.id)
+        if (localSummary.reportCount > 0 && localSummary.status) {
+          setWaitingStatus(localSummary.status)
+          setRecentReportCount(localSummary.reportCount)
+        }
+      })
+      .catch(() => {
+        if (!active) return
+        const localSummary = getLocalRecentWaitingSummary(currentEvent.id)
+        if (localSummary.reportCount > 0 && localSummary.status) {
+          setWaitingStatus(localSummary.status)
+          setRecentReportCount(localSummary.reportCount)
+        }
+      })
+
+    return () => {
+      active = false
+    }
+  }, [currentEvent.id, defaultWaitingStatus])
 
   // 대기시간 퀵 공유 모달 상태 & 쿠폰 발급 대기 타겟
   const [isWaitingModalOpen, setIsWaitingModalOpen] = useState(false)
@@ -152,8 +223,8 @@ export function EventDetail({ event, onBack, onEventUpdated }: EventDetailProps)
   const currentWaitingConfig = WAITING_STATUS_CONFIG[waitingStatus] || WAITING_STATUS_CONFIG.SMOOTH
 
   const nearbySpots = useMemo(
-    () => getNearbySpotsForEvent(event.location, event.title),
-    [event.location, event.title],
+    () => getNearbySpotsForEvent(currentEvent.location, currentEvent.title),
+    [currentEvent.location, currentEvent.title],
   )
 
   // 쿠폰 버튼 클릭 핸들러 (사용 전이면 '대기시간 퀵 공유' 모달 먼저 노출)
@@ -169,15 +240,59 @@ export function EventDetail({ event, onBack, onEventUpdated }: EventDetailProps)
     }
   }
 
-  // 현장 대기시간 퀵 공유 완료 핸들러
-  const handleSelectWaitingStatus = (status: WaitingStatus) => {
-    setWaitingStatus(status)
+  // 현장 대기시간 퀵 공유 완료 핸들러 (Supabase waiting_reports INSERT 후 최근 30분 평균 재계산)
+  const handleSelectWaitingStatus = async (status: WaitingStatus) => {
+    if (isSubmittingWaiting) return
+    setIsSubmittingWaiting(true)
+
     try {
-      localStorage.setItem(`popple_waiting_status_${event.id}`, status)
+      const res = await fetch('/api/waiting', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          eventId: currentEvent.id,
+          status,
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+
+      if (res.ok && data.success && !data.fallback) {
+        const nextStatus = normalizeWaitingStatus(data.status) || status
+        const nextCount = Number(data.reportCount) || 1
+        setWaitingStatus(nextStatus)
+        setRecentReportCount(nextCount)
+      } else {
+        // DB 테이블 미생성 시 로컬 최근 30분 평균 폴백
+        const score = WAITING_STATUS_CONFIG[status].score
+        const cutoff = Date.now() - 30 * 60 * 1000
+        let recent: Array<{ status: string; score: number; createdAt: number }> = []
+        try {
+          const raw = localStorage.getItem(`popple_waiting_reports_${currentEvent.id}`)
+          const parsed = raw ? JSON.parse(raw) : []
+          recent = Array.isArray(parsed)
+            ? parsed.filter((r) => typeof r?.createdAt === 'number' && r.createdAt >= cutoff)
+            : []
+        } catch {
+          recent = []
+        }
+        recent.push({ status, score, createdAt: Date.now() })
+        try {
+          localStorage.setItem(`popple_waiting_reports_${currentEvent.id}`, JSON.stringify(recent))
+        } catch {
+          // 무시
+        }
+        const avg = computeWaitingAverage(recent)
+        setWaitingStatus(avg.status || status)
+        setRecentReportCount(avg.reportCount || 1)
+      }
     } catch {
-      // 무시
+      setWaitingStatus(status)
+      setRecentReportCount((prev) => Math.max(1, prev + 1))
+    } finally {
+      setIsSubmittingWaiting(false)
     }
-    showToast('소중한 정보 감사합니다! 쿠폰이 발급되었습니다.')
+
+    showToast('실시간 제보가 반영되었습니다! 가상 쿠폰이 발급되었어요.')
     setIsWaitingModalOpen(false)
 
     // 즉시 기존 '가상 바코드 쿠폰 모달'로 화면 전환
@@ -188,12 +303,12 @@ export function EventDetail({ event, onBack, onEventUpdated }: EventDetailProps)
     setPendingCouponSpot(null)
   }
 
-  // '아직 도착 전이에요 (현장 대기 집계 없이 쿠폰 받기)' 예외 핸들러
+  // '아직 도착 전이에요 (현장 대기 집계 없이 쿠폰 받기)' 예외 핸들러 (DB INSERT 없이 기존 평균 유지)
   const handleSkipWaitingCheckIn = () => {
-    showToast('쿠폰이 발급되었습니다!')
+    showToast('가상 쿠폰이 발급되었습니다!')
     setIsWaitingModalOpen(false)
 
-    // 대기 상태는 기존 상태를 유지하고, 바로 쿠폰 모달로 이동
+    // 대기 상태 및 최근 30분 평균은 그대로 유지하고, 바로 쿠폰 모달로 이동
     const targetSpot = pendingCouponSpot || nearbySpots[0]
     if (targetSpot) {
       setSelectedCouponSpot(targetSpot)
@@ -543,22 +658,29 @@ export function EventDetail({ event, onBack, onEventUpdated }: EventDetailProps)
                 {categoryBadge}
               </span>
 
-              {/* 실시간 현장 대기 상태 뱃지 */}
-              <button
-                type="button"
-                onClick={() => {
-                  setPendingCouponSpot(nearbySpots[0] || null)
-                  setIsWaitingModalOpen(true)
-                }}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold border transition-all active:scale-95 shadow-2xs cursor-pointer ${currentWaitingConfig.bgClass} ${currentWaitingConfig.borderClass}`}
-                title="실시간 현장 대기상황 공유하기"
-              >
-                <span className={`size-2 rounded-full ${currentWaitingConfig.dotColor} animate-pulse`} />
-                <span>{currentWaitingConfig.emoji} {currentWaitingConfig.label}</span>
-                <span className="text-[10px] opacity-80 font-medium hidden xs:inline">
-                  ({currentWaitingConfig.desc})
-                </span>
-              </button>
+              {/* 실시간 현장 대기 상태 뱃지 + 최근 30분 제보 인원 표기 */}
+              <div className="inline-flex items-center gap-1.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingCouponSpot(nearbySpots[0] || null)
+                    setIsWaitingModalOpen(true)
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold border transition-all active:scale-95 shadow-2xs cursor-pointer ${currentWaitingConfig.bgClass} ${currentWaitingConfig.borderClass}`}
+                  title="실시간 현장 대기상황 공유하기"
+                >
+                  <span className={`size-2 rounded-full ${currentWaitingConfig.dotColor} animate-pulse`} />
+                  <span>{currentWaitingConfig.emoji} {currentWaitingConfig.label}</span>
+                  <span className="text-[10px] opacity-80 font-medium hidden xs:inline">
+                    ({currentWaitingConfig.desc})
+                  </span>
+                </button>
+                {recentReportCount > 0 && (
+                  <span className="text-[11px] font-semibold text-slate-400">
+                    (최근 30분 {recentReportCount}명 제보)
+                  </span>
+                )}
+              </div>
             </div>
 
             {/* 상단 미니 별점 요약 (클릭 시 하단 '방문 후기' 영역으로 부드럽게 스크롤) */}
@@ -624,6 +746,11 @@ export function EventDetail({ event, onBack, onEventUpdated }: EventDetailProps)
                   <span>{currentWaitingConfig.emoji} {currentWaitingConfig.label}</span>
                   <span className="text-[11px] opacity-85 font-medium">({currentWaitingConfig.desc})</span>
                 </span>
+                {recentReportCount > 0 && (
+                  <span className="text-[11px] font-semibold text-slate-400">
+                    (최근 30분 {recentReportCount}명 제보)
+                  </span>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -1220,8 +1347,9 @@ export function EventDetail({ event, onBack, onEventUpdated }: EventDetailProps)
               {/* 3) 30~60분 (약간 혼잡) */}
               <button
                 type="button"
-                onClick={() => handleSelectWaitingStatus('SLIGHTLY_CROWDED')}
-                className="flex flex-col items-center justify-center py-3 px-3 rounded-2xl border-2 border-orange-300 bg-orange-50/70 hover:bg-orange-100 active:scale-95 transition-all text-orange-950 font-bold shadow-xs cursor-pointer group"
+                disabled={isSubmittingWaiting}
+                onClick={() => handleSelectWaitingStatus('MODERATE')}
+                className="flex flex-col items-center justify-center py-3 px-3 rounded-2xl border-2 border-orange-300 bg-orange-50/70 hover:bg-orange-100 active:scale-95 transition-all text-orange-950 font-bold shadow-xs cursor-pointer group disabled:opacity-60"
               >
                 <div className="flex items-center gap-1.5 text-sm font-black">
                   <span>🟠</span>
