@@ -1052,7 +1052,20 @@ export function HomeScreen({
                 </button>
               </div>
 
-              {/* 2열 실시간 포토 피드 그리드 */}
+              {/* 2열 실시간 포토 피드 그리드 (후기 0건이면 빈 상태 안내) */}
+              {reviewsList.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-slate-200 bg-white p-7 text-center flex flex-col items-center justify-center gap-2 shadow-2xs">
+                  <div className="size-10 rounded-full bg-slate-100 flex items-center justify-center text-slate-400">
+                    <Star className="size-5 text-slate-300 stroke-[1.8]" />
+                  </div>
+                  <p className="text-xs font-bold text-slate-700">
+                    아직 공유된 정보가 없어요. 첫 공유자가 되어보세요
+                  </p>
+                  <p className="text-[11px] text-slate-400 break-keep">
+                    행사 상세페이지에서 첫 방문 후기를 남기면 이곳에 실시간으로 공유돼요.
+                  </p>
+                </div>
+              ) : (
               <div className="grid grid-cols-2 gap-3 sm:gap-3.5">
                 {reviewsList.map((review) => {
                   const isLiked = !!likedReviews[review.id]
@@ -1188,6 +1201,7 @@ export function HomeScreen({
                   )
                 })}
               </div>
+              )}
             </section>
           </>
         )}

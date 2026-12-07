@@ -4,6 +4,7 @@ import {
   computeWaitingAverage,
   normalizeWaitingStatus,
 } from '@/lib/events'
+import { verifyAdminRequest } from '@/lib/adminAuth'
 import { getSupabaseServerClient } from '@/lib/supabaseServer'
 
 export const dynamic = 'force-dynamic'
@@ -29,19 +30,25 @@ async function fetchRecentWaitingSummary(eventId: string) {
       status: null,
       reportCount: 0,
       avgScore: null,
+      latestReportAt: null as string | null,
     }
   }
 
-  const summary = computeWaitingAverage(Array.isArray(data) ? data : [])
+  const rows = Array.isArray(data) ? data : []
+  const summary = computeWaitingAverage(rows)
+  const latestReportAt = rows[0]?.created_at ? String(rows[0].created_at) : null
+
   return {
     ok: true as const,
     ...summary,
+    latestReportAt,
   }
 }
 
 /**
  * GET /api/waiting?eventId=...
  * Supabase public.waiting_reports에서 최근 30분 제보를 불러와 평균 대기 상태와 제보 건수를 반환
+ * - 최근 30분 내 유효 제보가 0건이면 status: null, reportCount: 0 반환
  */
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url)
@@ -61,6 +68,7 @@ export async function GET(request: Request) {
         status: null,
         reportCount: 0,
         avgScore: null,
+        latestReportAt: null,
         windowMinutes: WINDOW_MINUTES,
         fallback: true,
         warning: result.error,
@@ -76,6 +84,7 @@ export async function GET(request: Request) {
       status: result.status,
       reportCount: result.reportCount,
       avgScore: result.avgScore,
+      latestReportAt: result.latestReportAt,
       windowMinutes: WINDOW_MINUTES,
       fallback: false,
     },
@@ -148,6 +157,7 @@ export async function POST(request: Request) {
         status: refreshed.ok && refreshed.status ? refreshed.status : status,
         reportCount: refreshed.ok ? refreshed.reportCount : 1,
         avgScore: refreshed.ok ? refreshed.avgScore : score,
+        latestReportAt: refreshed.ok ? refreshed.latestReportAt : new Date().toISOString(),
         windowMinutes: WINDOW_MINUTES,
       },
       { status: 201 },
@@ -159,6 +169,41 @@ export async function POST(request: Request) {
         fallback: true,
         error: err instanceof Error ? err.message : '대기시간 제보 저장 중 오류가 발생했습니다.',
       },
+      { status: 500 },
+    )
+  }
+}
+
+/**
+ * DELETE /api/waiting?eventId=... (관리자 시연 초기화 전용)
+ * 특정 행사의 대기 제보 내역을 초기화해 '정보 없음(빈 상태)'으로 즉시 복귀
+ */
+export async function DELETE(request: Request) {
+  if (!verifyAdminRequest(request)) {
+    return Response.json({ success: false, error: 'Unauthorized' }, { status: 401 })
+  }
+
+  const { searchParams } = new URL(request.url)
+  const eventId = (searchParams.get('eventId') || '').trim()
+  if (!eventId) {
+    return Response.json({ success: false, error: 'eventId is required' }, { status: 400 })
+  }
+
+  try {
+    const supabase = getSupabaseServerClient()
+    const { error } = await supabase
+      .from('waiting_reports')
+      .delete()
+      .eq('event_id', eventId)
+
+    if (error) {
+      return Response.json({ success: false, error: error.message }, { status: 500 })
+    }
+
+    return Response.json({ success: true, eventId })
+  } catch (err) {
+    return Response.json(
+      { success: false, error: err instanceof Error ? err.message : '초기화 실패' },
       { status: 500 },
     )
   }

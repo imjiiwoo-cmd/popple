@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import Image from 'next/image'
-import { Sparkles, X, ShieldCheck, Lock, Plus } from 'lucide-react'
+import { Sparkles, X, ShieldCheck, Lock, Plus, FlaskConical, RotateCcw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { supabase } from '@/lib/supabaseClient'
 import { AdminAuthModal } from './admin-auth-modal'
@@ -10,9 +10,11 @@ import { PopupEditorModal } from './popup-editor-modal'
 import {
   getAdminKey,
   notifyPopupsUpdated,
+  setDemoWaitingMode,
   subscribeToOpenAdminModal,
   subscribeToOpenCreatePopupModal,
   useAdminMode,
+  useDemoWaitingMode,
 } from '@/lib/adminClient'
 import { HomeScreen } from './home-screen'
 import { AppHeader } from './app-header'
@@ -124,8 +126,9 @@ export function PoppleApp({
     message: '',
   })
 
-  // 관리자 모드 인증 모달 및 전역 새 행사 등록 모달 (?admin=true 자동 오픈 + 전역 이벤트 연동)
+  // 관리자 모드 인증 모달 및 전역 새 행사 등록 모달 (?admin=true / ?demo=waiting 자동 감지)
   const { isAdmin, lockAdminMode } = useAdminMode()
+  const { isDemoWaiting, enableDemoWaiting, resetDemoWaiting } = useDemoWaitingMode()
   const [isAdminModalOpen, setIsAdminModalOpen] = useState(false)
   const [isGlobalCreateModalOpen, setIsGlobalCreateModalOpen] = useState(false)
   const [adminToast, setAdminToast] = useState<string | null>(null)
@@ -137,12 +140,42 @@ export function PoppleApp({
     }, 3200)
   }
 
+  const handleToggleDemoWaiting = async () => {
+    if (!isDemoWaiting) {
+      enableDemoWaiting()
+      showAdminToast('대기시간 예시 데이터 2건(30분 평균) 시연이 켜졌습니다 🧪')
+      return
+    }
+
+    // 시연 초기화: 시연 모드 해제 + 현재 열려있는 행사의 테스트 대기 제보도 함께 초기화
+    if (selectedEvent?.id) {
+      try {
+        localStorage.removeItem(`popple_waiting_reports_${selectedEvent.id}`)
+      } catch {
+        // 무시
+      }
+      const adminKey = getAdminKey()
+      if (adminKey) {
+        await fetch(`/api/waiting?eventId=${encodeURIComponent(selectedEvent.id)}`, {
+          method: 'DELETE',
+          headers: { 'x-admin-password': adminKey },
+        }).catch(() => {})
+      }
+    }
+    resetDemoWaiting()
+    showAdminToast('시연 데이터가 초기화되어 "정보 없음" 상태로 복귀했습니다 ↺')
+  }
+
   useEffect(() => {
     if (typeof window === 'undefined') return
     const params = new URLSearchParams(window.location.search)
     const adminParam = (params.get('admin') || '').toLowerCase()
+    const demoParam = (params.get('demo') || '').toLowerCase()
     if ((adminParam === 'true' || adminParam === '1') && !getAdminKey()) {
       setIsAdminModalOpen(true)
+    }
+    if (demoParam === 'waiting' || demoParam === 'true' || demoParam === '1') {
+      setDemoWaitingMode(true)
     }
 
     const unsubAuth = subscribeToOpenAdminModal(() => {
@@ -612,6 +645,28 @@ export function PoppleApp({
               <span className="truncate">관리자 모드 ON · 잠금 해제</span>
             </span>
             <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleToggleDemoWaiting}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg font-bold active:scale-95 transition-all cursor-pointer ${
+                  isDemoWaiting
+                    ? 'bg-amber-400/20 text-amber-200 border border-amber-400/40 hover:bg-amber-400/30'
+                    : 'bg-white/10 hover:bg-white/20 text-slate-200'
+                }`}
+                title="대기시간 30분 평균 예시 데이터 켜기/초기화"
+              >
+                {isDemoWaiting ? (
+                  <>
+                    <RotateCcw className="size-3" />
+                    <span>시연 초기화</span>
+                  </>
+                ) : (
+                  <>
+                    <FlaskConical className="size-3" />
+                    <span>대기 시연</span>
+                  </>
+                )}
+              </button>
               <button
                 type="button"
                 onClick={() => setIsGlobalCreateModalOpen(true)}

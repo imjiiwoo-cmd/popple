@@ -28,13 +28,17 @@ import {
   Trash2,
 } from 'lucide-react'
 import { PopupEditorModal } from './popup-editor-modal'
-import { clearAdminKey, getAdminKey, useAdminMode } from '@/lib/adminClient'
+import {
+  clearAdminKey,
+  getAdminKey,
+  useAdminMode,
+  useDemoWaitingMode,
+} from '@/lib/adminClient'
 import {
   type PoppleEvent,
   type WaitingStatus,
   WAITING_STATUS_CONFIG,
   computeWaitingAverage,
-  getDefaultWaitingStatus,
   normalizeWaitingStatus,
 } from '@/lib/events'
 import { getUserProfile } from '@/lib/mypage'
@@ -138,89 +142,152 @@ export function EventDetail({ event, onBack, onEventUpdated }: EventDetailProps)
   const [selectedCouponSpot, setSelectedCouponSpot] = useState<NearbySpot | null>(null)
   const [usedCouponCodes, setUsedCouponCodes] = useState<Record<string, boolean>>({})
 
-  // 실시간 현장 대기시간 상태 (최근 30분 Supabase waiting_reports 평균값 기반)
-  const defaultWaitingStatus = useMemo<WaitingStatus>(
-    () =>
-      normalizeWaitingStatus(currentEvent.waitingStatus) ||
-      getDefaultWaitingStatus(currentEvent),
-    [currentEvent],
-  )
-  const [waitingStatus, setWaitingStatus] = useState<WaitingStatus>(defaultWaitingStatus)
+  // 실시간 현장 대기시간 상태 (기본값 없음: 최근 30분 제보가 0건이면 null -> 빈 상태 안내 노출)
+  const { isDemoWaiting } = useDemoWaitingMode()
+  const [waitingStatus, setWaitingStatus] = useState<WaitingStatus | null>(null)
   const [recentReportCount, setRecentReportCount] = useState<number>(0)
+  const [latestReportAtMs, setLatestReportAtMs] = useState<number | null>(null)
   const [isSubmittingWaiting, setIsSubmittingWaiting] = useState(false)
 
   // 로컬 보조용 최근 30분 제보 집계 (waiting_reports 테이블 미생성 환경 폴백)
   const getLocalRecentWaitingSummary = (eventId: string) => {
     if (typeof window === 'undefined') {
-      return { status: null as WaitingStatus | null, reportCount: 0 }
+      return {
+        status: null as WaitingStatus | null,
+        reportCount: 0,
+        latestReportAtMs: null as number | null,
+      }
     }
     try {
       const raw = localStorage.getItem(`popple_waiting_reports_${eventId}`)
-      const parsed = raw ? (JSON.parse(raw) as Array<{ status: string; score: number; createdAt: number }>) : []
+      const parsed = raw
+        ? (JSON.parse(raw) as Array<{ status: string; score: number; createdAt: number }>)
+        : []
       const cutoff = Date.now() - 30 * 60 * 1000
       const recent = Array.isArray(parsed)
         ? parsed.filter((r) => typeof r?.createdAt === 'number' && r.createdAt >= cutoff)
         : []
       localStorage.setItem(`popple_waiting_reports_${eventId}`, JSON.stringify(recent))
       const avg = computeWaitingAverage(recent)
-      return { status: avg.status, reportCount: avg.reportCount }
+      const latestMs =
+        recent.length > 0 ? Math.max(...recent.map((r) => r.createdAt)) : null
+      return { status: avg.status, reportCount: avg.reportCount, latestReportAtMs: latestMs }
     } catch {
-      return { status: null as WaitingStatus | null, reportCount: 0 }
+      return { status: null as WaitingStatus | null, reportCount: 0, latestReportAtMs: null }
     }
   }
 
-  // 행사 상세 조회 시 Supabase waiting_reports 최근 30분 평균값 로드
+  // Supabase waiting_reports에서 최근 30분 평균 조회
+  const refreshWaitingSummary = async (eventId: string, isCancelled?: () => boolean) => {
+    try {
+      const res = await fetch(`/api/waiting?eventId=${encodeURIComponent(eventId)}`, {
+        cache: 'no-store',
+      })
+      const data = await res.json().catch(() => ({}))
+      if (isCancelled?.()) return
+
+      if (data && !data.fallback) {
+        const count = Number(data.reportCount) || 0
+        const avgStatus = normalizeWaitingStatus(data.status)
+        if (count > 0 && avgStatus) {
+          setWaitingStatus(avgStatus)
+          setRecentReportCount(count)
+          const parsedLatest = data.latestReportAt ? Date.parse(data.latestReportAt) : NaN
+          setLatestReportAtMs(Number.isFinite(parsedLatest) ? parsedLatest : Date.now())
+        } else {
+          // 최근 30분 유효 제보가 0건이면 반드시 빈 상태(null)로 복귀
+          setWaitingStatus(null)
+          setRecentReportCount(0)
+          setLatestReportAtMs(null)
+        }
+        return
+      }
+
+      // Supabase 테이블 미생성 환경 폴백 (동일하게 30분 만료 적용)
+      const localSummary = getLocalRecentWaitingSummary(eventId)
+      setWaitingStatus(localSummary.reportCount > 0 ? localSummary.status : null)
+      setRecentReportCount(localSummary.reportCount)
+      setLatestReportAtMs(localSummary.latestReportAtMs)
+    } catch {
+      if (isCancelled?.()) return
+      const localSummary = getLocalRecentWaitingSummary(eventId)
+      setWaitingStatus(localSummary.reportCount > 0 ? localSummary.status : null)
+      setRecentReportCount(localSummary.reportCount)
+      setLatestReportAtMs(localSummary.latestReportAtMs)
+    }
+  }
+
+  // 행사 상세 조회 시 & 시연 모드 초기화 시 최근 30분 평균값 로드
   useEffect(() => {
-    let active = true
-    setWaitingStatus(defaultWaitingStatus)
+    let cancelled = false
+    setWaitingStatus(null)
     setRecentReportCount(0)
+    setLatestReportAtMs(null)
 
-    fetch(`/api/waiting?eventId=${encodeURIComponent(currentEvent.id)}`, {
-      cache: 'no-store',
-    })
-      .then((res) => res.json())
-      .then((data) => {
-        if (!active) return
-        if (data && !data.fallback) {
-          const count = Number(data.reportCount) || 0
-          const avgStatus = normalizeWaitingStatus(data.status)
-          if (count > 0 && avgStatus) {
-            setWaitingStatus(avgStatus)
-            setRecentReportCount(count)
-          } else {
-            // 최근 30분 제보가 0건이면 기존 행사 기본값 유지
-            setWaitingStatus(defaultWaitingStatus)
-            setRecentReportCount(0)
-          }
-          return
-        }
-
-        // Supabase 테이블 미생성 시 로컬 최근 30분 집계 폴백
-        const localSummary = getLocalRecentWaitingSummary(currentEvent.id)
-        if (localSummary.reportCount > 0 && localSummary.status) {
-          setWaitingStatus(localSummary.status)
-          setRecentReportCount(localSummary.reportCount)
-        }
-      })
-      .catch(() => {
-        if (!active) return
-        const localSummary = getLocalRecentWaitingSummary(currentEvent.id)
-        if (localSummary.reportCount > 0 && localSummary.status) {
-          setWaitingStatus(localSummary.status)
-          setRecentReportCount(localSummary.reportCount)
-        }
-      })
+    refreshWaitingSummary(currentEvent.id, () => cancelled)
 
     return () => {
-      active = false
+      cancelled = true
     }
-  }, [currentEvent.id, defaultWaitingStatus])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentEvent.id, isDemoWaiting])
+
+  // 마지막 제보로부터 30분 경과 시 자동으로 '정보 없음(빈 상태)'으로 복귀하는 만료 타이머
+  useEffect(() => {
+    if (!latestReportAtMs || recentReportCount <= 0) return
+
+    let cancelled = false
+    const msUntilExpire = Math.max(1000, latestReportAtMs + 30 * 60 * 1000 - Date.now() + 1000)
+
+    const expireTimer = setTimeout(() => {
+      refreshWaitingSummary(currentEvent.id, () => cancelled)
+    }, msUntilExpire)
+
+    // 60초마다 슬라이딩 30분 창 재검증
+    const intervalId = setInterval(() => {
+      refreshWaitingSummary(currentEvent.id, () => cancelled)
+    }, 60_000)
+
+    return () => {
+      cancelled = true
+      clearTimeout(expireTimer)
+      clearInterval(intervalId)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentEvent.id, latestReportAtMs, recentReportCount])
+
+  // 포트폴리오 시연 모드(?demo=waiting 또는 관리자 바 '대기 시연') 활성화 시 예시 2건 평균 산출
+  const demoWaitingAverage = useMemo(() => {
+    if (!isDemoWaiting) return null
+    return computeWaitingAverage([
+      { status: 'SMOOTH', score: 1 },
+      { status: 'MODERATE', score: 3 },
+    ])
+  }, [isDemoWaiting])
+
+  const showingDemoWaiting = Boolean(
+    isDemoWaiting && (!waitingStatus || recentReportCount === 0) && demoWaitingAverage?.status,
+  )
+  const effectiveWaitingStatus: WaitingStatus | null =
+    waitingStatus && recentReportCount > 0
+      ? waitingStatus
+      : showingDemoWaiting
+        ? demoWaitingAverage!.status
+        : null
+  const effectiveReportCount =
+    waitingStatus && recentReportCount > 0
+      ? recentReportCount
+      : showingDemoWaiting
+        ? demoWaitingAverage!.reportCount
+        : 0
 
   // 대기시간 퀵 공유 모달 상태 & 쿠폰 발급 대기 타겟
   const [isWaitingModalOpen, setIsWaitingModalOpen] = useState(false)
   const [pendingCouponSpot, setPendingCouponSpot] = useState<NearbySpot | null>(null)
 
-  const currentWaitingConfig = WAITING_STATUS_CONFIG[waitingStatus] || WAITING_STATUS_CONFIG.SMOOTH
+  const currentWaitingConfig = effectiveWaitingStatus
+    ? WAITING_STATUS_CONFIG[effectiveWaitingStatus]
+    : null
 
   const nearbySpots = useMemo(
     () => getNearbySpotsForEvent(currentEvent.location, currentEvent.title),
@@ -261,10 +328,13 @@ export function EventDetail({ event, onBack, onEventUpdated }: EventDetailProps)
         const nextCount = Number(data.reportCount) || 1
         setWaitingStatus(nextStatus)
         setRecentReportCount(nextCount)
+        const parsedLatest = data.latestReportAt ? Date.parse(data.latestReportAt) : NaN
+        setLatestReportAtMs(Number.isFinite(parsedLatest) ? parsedLatest : Date.now())
       } else {
         // DB 테이블 미생성 시 로컬 최근 30분 평균 폴백
         const score = WAITING_STATUS_CONFIG[status].score
-        const cutoff = Date.now() - 30 * 60 * 1000
+        const now = Date.now()
+        const cutoff = now - 30 * 60 * 1000
         let recent: Array<{ status: string; score: number; createdAt: number }> = []
         try {
           const raw = localStorage.getItem(`popple_waiting_reports_${currentEvent.id}`)
@@ -275,7 +345,7 @@ export function EventDetail({ event, onBack, onEventUpdated }: EventDetailProps)
         } catch {
           recent = []
         }
-        recent.push({ status, score, createdAt: Date.now() })
+        recent.push({ status, score, createdAt: now })
         try {
           localStorage.setItem(`popple_waiting_reports_${currentEvent.id}`, JSON.stringify(recent))
         } catch {
@@ -284,10 +354,12 @@ export function EventDetail({ event, onBack, onEventUpdated }: EventDetailProps)
         const avg = computeWaitingAverage(recent)
         setWaitingStatus(avg.status || status)
         setRecentReportCount(avg.reportCount || 1)
+        setLatestReportAtMs(now)
       }
     } catch {
       setWaitingStatus(status)
       setRecentReportCount((prev) => Math.max(1, prev + 1))
+      setLatestReportAtMs(Date.now())
     } finally {
       setIsSubmittingWaiting(false)
     }
@@ -348,11 +420,11 @@ export function EventDetail({ event, onBack, onEventUpdated }: EventDetailProps)
     }
   }, [])
 
-  // 리뷰 평점 및 개수 요약 (실제 후기 데이터 기반 동적 계산)
+  // 리뷰 평점 및 개수 요약 (실제 작성된 후기만 계산; 0건이면 null -> '후기 없음' 표기)
   const averageRating =
     reviews.length > 0
       ? (reviews.reduce((acc, r) => acc + r.rating, 0) / reviews.length).toFixed(1)
-      : '5.0'
+      : null
   const totalReviewsCount = reviews.length
 
   // 리뷰 사진 첨부 상태
@@ -658,45 +730,75 @@ export function EventDetail({ event, onBack, onEventUpdated }: EventDetailProps)
                 {categoryBadge}
               </span>
 
-              {/* 실시간 현장 대기 상태 뱃지 + 최근 30분 제보 인원 표기 */}
+              {/* 실시간 현장 대기 상태 뱃지 (최근 30분 제보 0건이면 참여 유도 빈 상태 노출) */}
               <div className="inline-flex items-center gap-1.5 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPendingCouponSpot(nearbySpots[0] || null)
-                    setIsWaitingModalOpen(true)
-                  }}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold border transition-all active:scale-95 shadow-2xs cursor-pointer ${currentWaitingConfig.bgClass} ${currentWaitingConfig.borderClass}`}
-                  title="실시간 현장 대기상황 공유하기"
-                >
-                  <span className={`size-2 rounded-full ${currentWaitingConfig.dotColor} animate-pulse`} />
-                  <span>{currentWaitingConfig.emoji} {currentWaitingConfig.label}</span>
-                  <span className="text-[10px] opacity-80 font-medium hidden xs:inline">
-                    ({currentWaitingConfig.desc})
-                  </span>
-                </button>
-                {recentReportCount > 0 && (
-                  <span className="text-[11px] font-semibold text-slate-400">
-                    (최근 30분 {recentReportCount}명 제보)
-                  </span>
+                {currentWaitingConfig && effectiveReportCount > 0 ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPendingCouponSpot(nearbySpots[0] || null)
+                        setIsWaitingModalOpen(true)
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold border transition-all active:scale-95 shadow-2xs cursor-pointer ${currentWaitingConfig.bgClass} ${currentWaitingConfig.borderClass}`}
+                      title="실시간 현장 대기상황 공유하기"
+                    >
+                      <span className={`size-2 rounded-full ${currentWaitingConfig.dotColor} animate-pulse`} />
+                      <span>{currentWaitingConfig.emoji} {currentWaitingConfig.label}</span>
+                      <span className="text-[10px] opacity-80 font-medium hidden xs:inline">
+                        ({currentWaitingConfig.desc})
+                      </span>
+                    </button>
+                    <span className="text-[11px] font-semibold text-slate-400">
+                      (최근 30분 {effectiveReportCount}명 제보)
+                    </span>
+                    {showingDemoWaiting && (
+                      <span className="text-[10px] font-bold text-slate-500 bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded-full">
+                        예시 데이터
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPendingCouponSpot(nearbySpots[0] || null)
+                      setIsWaitingModalOpen(true)
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 hover:bg-sky-50 text-slate-500 hover:text-[#1884F7] border border-slate-200/80 transition-all active:scale-95 cursor-pointer"
+                    title="첫 현장 대기상황 공유하기"
+                  >
+                    <Clock className="size-3 shrink-0" />
+                    <span>아직 공유된 정보가 없어요. 첫 공유자가 되어보세요</span>
+                  </button>
                 )}
               </div>
             </div>
 
-            {/* 상단 미니 별점 요약 (클릭 시 하단 '방문 후기' 영역으로 부드럽게 스크롤) */}
+            {/* 상단 미니 별점 요약 (0개일 때는 '후기 없음', 1개 이상일 때만 평균 별점 표시) */}
             <button
               type="button"
               onClick={scrollToReviews}
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50 hover:bg-amber-100/90 border border-amber-200/70 text-amber-900 text-xs font-bold transition-all active:scale-95 group cursor-pointer shadow-2xs"
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold transition-all active:scale-95 group cursor-pointer shadow-2xs border ${
+                averageRating
+                  ? 'bg-amber-50 hover:bg-amber-100/90 border-amber-200/70 text-amber-900'
+                  : 'bg-slate-100/90 hover:bg-slate-200/70 border-slate-200 text-slate-500'
+              }`}
               title="방문 후기 영역으로 이동"
             >
-              <span className="flex items-center text-amber-500 gap-0.5">
-                <Star className="size-3.5 fill-amber-400 text-amber-400" />
-                <span className="font-black text-amber-900">{averageRating}</span>
-              </span>
-              <span className="text-[11px] text-slate-500 font-semibold group-hover:text-slate-800">
-                (후기 {totalReviewsCount}개)
-              </span>
+              {averageRating ? (
+                <>
+                  <span className="flex items-center text-amber-500 gap-0.5">
+                    <Star className="size-3.5 fill-amber-400 text-amber-400" />
+                    <span className="font-black text-amber-900">{averageRating}</span>
+                  </span>
+                  <span className="text-[11px] text-slate-500 font-semibold group-hover:text-slate-800">
+                    (후기 {totalReviewsCount}개)
+                  </span>
+                </>
+              ) : (
+                <span className="text-[11px] font-bold text-slate-500">후기 없음</span>
+              )}
               <ChevronRight className="size-3 text-slate-400 group-hover:text-slate-700 group-hover:translate-x-0.5 transition-transform" />
             </button>
           </div>
@@ -741,27 +843,46 @@ export function EventDetail({ event, onBack, onEventUpdated }: EventDetailProps)
             <div className="flex items-start">
               <span className="w-20 shrink-0 text-slate-400 font-medium">실시간 대기</span>
               <div className="flex items-center gap-2 flex-wrap">
-                <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold border ${currentWaitingConfig.bgClass} ${currentWaitingConfig.borderClass}`}>
-                  <span className={`size-2 rounded-full ${currentWaitingConfig.dotColor} animate-pulse`} />
-                  <span>{currentWaitingConfig.emoji} {currentWaitingConfig.label}</span>
-                  <span className="text-[11px] opacity-85 font-medium">({currentWaitingConfig.desc})</span>
-                </span>
-                {recentReportCount > 0 && (
-                  <span className="text-[11px] font-semibold text-slate-400">
-                    (최근 30분 {recentReportCount}명 제보)
-                  </span>
+                {currentWaitingConfig && effectiveReportCount > 0 ? (
+                  <>
+                    <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold border ${currentWaitingConfig.bgClass} ${currentWaitingConfig.borderClass}`}>
+                      <span className={`size-2 rounded-full ${currentWaitingConfig.dotColor} animate-pulse`} />
+                      <span>{currentWaitingConfig.emoji} {currentWaitingConfig.label}</span>
+                      <span className="text-[11px] opacity-85 font-medium">({currentWaitingConfig.desc})</span>
+                    </span>
+                    <span className="text-[11px] font-semibold text-slate-400">
+                      (최근 30분 {effectiveReportCount}명 제보)
+                    </span>
+                    {showingDemoWaiting && (
+                      <span className="text-[10px] font-bold text-slate-500 bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded-full">
+                        예시 데이터
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPendingCouponSpot(nearbySpots[0] || null)
+                        setIsWaitingModalOpen(true)
+                      }}
+                      className="text-xs text-[#1884F7] hover:underline font-bold inline-flex items-center gap-0.5 cursor-pointer"
+                    >
+                      <span>현장 상황 공유하기</span>
+                      <ChevronRight className="size-3" />
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPendingCouponSpot(nearbySpots[0] || null)
+                      setIsWaitingModalOpen(true)
+                    }}
+                    className="text-left inline-flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-[#1884F7] bg-slate-100/90 hover:bg-sky-50 border border-slate-200/80 px-2.5 py-1 rounded-xl transition-colors cursor-pointer"
+                  >
+                    <span>아직 공유된 정보가 없어요. 첫 공유자가 되어보세요</span>
+                    <ChevronRight className="size-3.5 shrink-0 text-slate-400" />
+                  </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPendingCouponSpot(nearbySpots[0] || null)
-                    setIsWaitingModalOpen(true)
-                  }}
-                  className="text-xs text-[#1884F7] hover:underline font-bold inline-flex items-center gap-0.5 cursor-pointer"
-                >
-                  <span>현장 상황 공유하기</span>
-                  <ChevronRight className="size-3" />
-                </button>
               </div>
             </div>
 
@@ -916,9 +1037,14 @@ export function EventDetail({ event, onBack, onEventUpdated }: EventDetailProps)
               </div>
             </div>
 
-            <span className="text-xs font-bold text-slate-400">
-              도보 5분 이내
-            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span className="text-[10px] font-bold text-slate-500 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-full">
+                예시 데이터
+              </span>
+              <span className="text-xs font-bold text-slate-400">
+                도보 5분 이내
+              </span>
+            </div>
           </div>
 
           {/* 인근 추천 장소 카드 리스트 (달력 행사 카드 규격 100% 통일) */}
@@ -1047,9 +1173,16 @@ export function EventDetail({ event, onBack, onEventUpdated }: EventDetailProps)
                 방문 후기
               </h3>
             </div>
-            <span className="text-xs text-slate-400 font-medium flex items-center gap-0.5">
-              전체 {reviews.length}개
-              <ChevronRight className="size-3.5 text-slate-300" />
+            <span className="text-xs text-slate-400 font-semibold flex items-center gap-1">
+              {averageRating ? (
+                <>
+                  <Star className="size-3.5 fill-amber-400 text-amber-400" />
+                  <span className="font-black text-slate-700">{averageRating}</span>
+                  <span>(후기 {reviews.length}개)</span>
+                </>
+              ) : (
+                <span>후기 없음</span>
+              )}
             </span>
           </div>
 
@@ -1181,10 +1314,10 @@ export function EventDetail({ event, onBack, onEventUpdated }: EventDetailProps)
                 </div>
                 <div className="flex flex-col gap-0.5">
                   <p className="text-xs font-bold text-slate-700">
-                    아직 등록된 방문 후기가 없습니다. 첫 후기를 남겨보세요!
+                    아직 공유된 정보가 없어요. 첫 공유자가 되어보세요
                   </p>
                   <p className="text-[11px] text-slate-400 break-keep">
-                    축제에 다녀오신 생생한 경험과 꿀팁을 위 작성 폼에서 남겨보세요.
+                    위 작성 폼에서 생생한 방문 후기와 별점을 첫 번째로 남겨보세요.
                   </p>
                 </div>
               </div>

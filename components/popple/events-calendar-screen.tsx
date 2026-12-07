@@ -26,6 +26,7 @@ import {
   isEventOpeningOrClosingOnDate,
 } from '@/lib/events'
 import { PRESET_FESTIVALS, PRESET_POPUPS } from '@/lib/constants/events'
+import { getReviewsForEvent } from '@/lib/constants/reviews'
 import type { CalendarFestival } from '@/app/api/festivals/route'
 import { cn } from '@/lib/utils'
 import { EventImage } from './event-image'
@@ -1231,21 +1232,35 @@ export function EventsCalendarScreen({
                                   </div>
                                 </div>
 
-                                {/* 하단: '후기 보기 / 평점 4.8 >' 버튼 */}
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation()
-                                    onSelectEvent(ev)
-                                  }}
-                                  className="bg-[#F0F7FF] hover:bg-[#E2F0FE] active:scale-[0.98] text-[#1884F7] rounded-xl px-3.5 py-2.5 flex items-center justify-between text-xs font-black transition-colors w-full mt-3"
-                                >
-                                  <span>후기 보기</span>
-                                  <span className="flex items-center gap-0.5 font-bold text-slate-500">
-                                    <span>평점 4.8</span>
-                                    <ChevronRight className="size-3.5 text-[#1884F7] stroke-[2.5]" />
-                                  </span>
-                                </button>
+                                {/* 하단: 실제 후기 유무에 따라 평점 또는 '후기 없음' 표기 */}
+                                {(() => {
+                                  const evReviews = getReviewsForEvent(ev.id, ev.title)
+                                  const evAvg =
+                                    evReviews.length > 0
+                                      ? (
+                                          evReviews.reduce((acc, r) => acc + r.rating, 0) /
+                                          evReviews.length
+                                        ).toFixed(1)
+                                      : null
+                                  return (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation()
+                                        onSelectEvent(ev)
+                                      }}
+                                      className="bg-[#F0F7FF] hover:bg-[#E2F0FE] active:scale-[0.98] text-[#1884F7] rounded-xl px-3.5 py-2.5 flex items-center justify-between text-xs font-black transition-colors w-full mt-3"
+                                    >
+                                      <span>후기 보기</span>
+                                      <span className="flex items-center gap-0.5 font-bold text-slate-500">
+                                        <span>
+                                          {evAvg ? `★ ${evAvg} (${evReviews.length})` : '후기 없음'}
+                                        </span>
+                                        <ChevronRight className="size-3.5 text-[#1884F7] stroke-[2.5]" />
+                                      </span>
+                                    </button>
+                                  )
+                                })()}
                               </div>
                             </article>
                           )

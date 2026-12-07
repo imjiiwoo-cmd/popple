@@ -55,6 +55,7 @@ export function PopupsScreen({
   onOpenMy,
 }: PopupsScreenProps) {
   const [popups, setPopups] = useState<PoppleEvent[]>([])
+  const [dataSource, setDataSource] = useState<'supabase' | 'preset'>('supabase')
   const [isLoading, setIsLoading] = useState(true)
   const [selectedRegion, setSelectedRegion] = useState<string>('전체')
   const [bookmarkedMap, setBookmarkedMap] = useState<Record<string, boolean>>({})
@@ -109,6 +110,9 @@ export function PopupsScreen({
         if (Array.isArray(data.popups)) {
           setPopups(data.popups)
         }
+        if (data.source === 'preset' || data.source === 'supabase') {
+          setDataSource(data.source)
+        }
       })
       .catch((err) => {
         console.warn('Failed to refresh popups:', err)
@@ -125,6 +129,9 @@ export function PopupsScreen({
       .then((data) => {
         if (isMounted) {
           setPopups(data.popups || [])
+          if (data.source === 'preset' || data.source === 'supabase') {
+            setDataSource(data.source)
+          }
         }
       })
       .catch((err) => {
@@ -320,10 +327,17 @@ export function PopupsScreen({
           </div>
 
           {/* 목록 개수 및 안내 헤더 */}
-          <div className="flex items-baseline justify-between mt-3 mb-3.5">
-            <span className="text-xs font-bold text-slate-500">
-              {selectedRegion === '전체' ? '전체 지역' : `${selectedRegion} 지역`} 팝업
-            </span>
+          <div className="flex items-center justify-between mt-3 mb-3.5">
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs font-bold text-slate-500">
+                {selectedRegion === '전체' ? '전체 지역' : `${selectedRegion} 지역`} 팝업
+              </span>
+              {dataSource === 'preset' && (
+                <span className="text-[10px] font-bold text-slate-500 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-full">
+                  예시 데이터
+                </span>
+              )}
+            </div>
             <span className="text-xs font-semibold text-slate-400">
               총 {filteredPopups.length}개의 팝업스토어
             </span>

@@ -4,10 +4,12 @@ import { useEffect, useState } from 'react'
 import type { PoppleEvent } from '@/lib/events'
 
 export const ADMIN_STORAGE_KEY = 'popple_admin_key'
+export const DEMO_WAITING_STORAGE_KEY = 'popple_demo_waiting_mode'
 const ADMIN_CHANGE_EVENT = 'popple-admin-mode-change'
 const ADMIN_OPEN_MODAL_EVENT = 'popple-admin-open-modal'
 const ADMIN_OPEN_CREATE_POPUP_EVENT = 'popple-admin-open-create-popup'
 const POPUPS_UPDATED_EVENT = 'popple-popups-updated'
+const DEMO_WAITING_CHANGE_EVENT = 'popple-demo-waiting-change'
 
 export function getAdminKey(): string {
   if (typeof window === 'undefined') return ''
@@ -78,6 +80,49 @@ export function subscribeToPopupsUpdated(
   }
   window.addEventListener(POPUPS_UPDATED_EVENT, listener)
   return () => window.removeEventListener(POPUPS_UPDATED_EVENT, listener)
+}
+
+export function getDemoWaitingMode(): boolean {
+  if (typeof window === 'undefined') return false
+  try {
+    return window.sessionStorage.getItem(DEMO_WAITING_STORAGE_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
+
+export function setDemoWaitingMode(enabled: boolean): void {
+  if (typeof window === 'undefined') return
+  try {
+    if (enabled) {
+      window.sessionStorage.setItem(DEMO_WAITING_STORAGE_KEY, 'true')
+    } else {
+      window.sessionStorage.removeItem(DEMO_WAITING_STORAGE_KEY)
+    }
+    window.dispatchEvent(
+      new CustomEvent<boolean>(DEMO_WAITING_CHANGE_EVENT, { detail: enabled }),
+    )
+  } catch {
+    // 무시
+  }
+}
+
+export function useDemoWaitingMode() {
+  const [isDemoWaiting, setIsDemoWaitingState] = useState<boolean>(false)
+
+  useEffect(() => {
+    const sync = () => setIsDemoWaitingState(getDemoWaitingMode())
+    sync()
+    window.addEventListener(DEMO_WAITING_CHANGE_EVENT, sync)
+    return () => window.removeEventListener(DEMO_WAITING_CHANGE_EVENT, sync)
+  }, [])
+
+  return {
+    isDemoWaiting,
+    enableDemoWaiting: () => setDemoWaitingMode(true),
+    resetDemoWaiting: () => setDemoWaitingMode(false),
+    toggleDemoWaiting: () => setDemoWaitingMode(!getDemoWaitingMode()),
+  }
 }
 
 /**
